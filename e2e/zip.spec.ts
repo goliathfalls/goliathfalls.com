@@ -56,13 +56,6 @@ test("the unpacked ZIP plays from the first page to the end, without internet", 
   await page.goto(pathToFileURL(join(folder, "index.html")).href);
   // Without 3D the first page stays and says so. That is the computer, not the ZIP.
   await expect(page.locator("#title"), "this browser has 3D").not.toHaveText("No 3D here");
-  await expect(page).toHaveURL(/hunter\.html$/);
-  await page.getByLabel("Name").fill("Ren");
-  await page.getByRole("button", { name: "Join the company" }).click();
-  await expect(page).toHaveURL(/index\.html$/);
-  await page.getByRole("link", { name: "Your town" }).click();
-  await expect(page.locator("#title")).toHaveText("Ren's town");
-  await page.getByRole("link", { name: "Go to the hunt" }).click();
 
   // The computer plays what a person plays: same menus, same rewards, same way to the next land.
   const told: string[] = [];
@@ -82,21 +75,31 @@ test("the unpacked ZIP plays from the first page to the end, without internet", 
       });
     });
   for (let part = 0; part < 40; part++) {
-    await expect(page.locator("#menu"))
-      .toBeVisible({ timeout: 60_000 })
-      .catch(async (error) => {
-        process.stdout.write(
-          `${told.join("\n")}\nStuck at ${await stand()}\n${wrong.join("\n")}\n`,
-        );
-        throw error;
-      });
+    // The first visit begins in the hunt, and every other part with the menu.
+    if (part)
+      await expect(page.locator("#menu"))
+        .toBeVisible({ timeout: 60_000 })
+        .catch(async (error) => {
+          process.stdout.write(
+            `${told.join("\n")}\nStuck at ${await stand()}\n${wrong.join("\n")}\n`,
+          );
+          throw error;
+        });
     // The menu stands in the page before its program has run.
     await page.waitForFunction(() => "hunt" in window, undefined, { timeout: 60_000 });
     const now = (await title.textContent())!;
     told.push(`${Math.floor(seconds / 60)} min ${Math.floor(seconds % 60)} s: ${now}`);
     if (now === "Every land is free") break;
-    const isNewPage = /^(Hunt again|Step out)$/.test((await page.locator("#play").textContent())!);
-    await page.locator("#play").click();
+    const next = (await page.locator("#play").textContent())!;
+    const isNewPage = / to (hunt again|step out)$/.test(next);
+    if (part) await page.locator("#play").click();
+    else await expect(page.locator("#menu")).toBeHidden({ timeout: 60_000 });
+    if (next.endsWith(" to meet the village")) {
+      await expect(page).toHaveURL(/town\.html$/);
+      await expect(page.locator("#title")).toHaveText("Your town");
+      await page.locator("#bar .button").click();
+      continue;
+    }
     if (isNewPage) {
       await page.waitForFunction(
         () => document.querySelector("#title")?.textContent === "Goliath Falls",

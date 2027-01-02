@@ -2,6 +2,11 @@ import { CanvasTexture, SRGBColorSpace } from "three";
 import { random } from "../../sim/boxes";
 import { type Point, paint, type Sculpt, tau } from "./sculpt";
 
+// Plates in dark worn metal, so that only cracks and wounds shine. For now only with `?worn`.
+const isWorn = () =>
+  typeof location !== "undefined" && new URLSearchParams(location.search).has("worn");
+export const metal = <T>(bright: T, worn: T) => (isWorn() ? worn : bright);
+
 export function canvas(w: number, h: number, base: string) {
   const tile = document.createElement("canvas");
   tile.width = w;
@@ -104,7 +109,7 @@ export function bronze() {
   for (const y of [65, 558]) {
     g.fillStyle = "#0d2427";
     g.fillRect(0, y, 1024, 22);
-    g.fillStyle = "#ffcf70";
+    g.fillStyle = metal("#ffcf70", "#6d5c42");
     g.fillRect(0, y + 4, 1024, 4);
     for (let i = 0; i < 16; i++) g.fillRect(i * 64 + 3, y + 11, 54, 7);
   }
@@ -130,7 +135,7 @@ export function bronze() {
   m.bumpScale = 0.15;
   m.metalness = 0.23;
   m.roughness = 0.55;
-  m.emissive.set(0xffffff);
+  m.emissive.setScalar(metal(1, 0.4));
   m.emissiveMap = texture(light);
   return m;
 }
@@ -146,15 +151,22 @@ export function tackle(
   function fitting(x: number, dy: number, d: number): Point {
     return at(x / width, y + dy, d);
   }
-  const brass = "#ffca5b";
+  const brass = metal("#ffca5b", "#5c4e3c");
   s.grid(16, 5, (u, _v, _i, j) => {
     const a = tau * u;
     const r = radius * [1.32, 1.14, 1.04, 0.83, 0.72, 0.72][j];
     const d = [-0.18, 0.61, 0.83, 0.83, 0.58, -0.24][j];
     return [
       fitting(Math.sin(a) * r, Math.cos(a) * r, d),
-      ["#162727", "#96612c", "#ffe2a2", brass, "#88532a", "#302a25"][j],
-      j === 2 || j === 3 ? 1.65 : 1,
+      [
+        "#162727",
+        metal("#96612c", "#43382c"),
+        metal("#ffe2a2", "#77694f"),
+        brass,
+        "#88532a",
+        "#302a25",
+      ][j],
+      j === 2 || j === 3 ? metal(1.65, 1) : 1,
       [j === 2 || j === 3 ? 0.022 : 0.08, 0.035],
     ];
   });
@@ -166,7 +178,7 @@ export function tackle(
       const angle = a + 0.17 * (u - 0.5);
       return [
         fitting(Math.sin(angle) * r, Math.cos(angle) * r, 0.88 - 0.24 * v),
-        u === 0.5 ? "#ffe298" : "#633d20",
+        u === 0.5 ? metal("#ffe298", "#77694f") : metal("#633d20", "#3a2f26"),
       ];
     });
   }

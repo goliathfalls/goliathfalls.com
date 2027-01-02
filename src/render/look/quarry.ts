@@ -15,7 +15,7 @@ import { glow } from "../shapes";
 import { seaMist } from "./coast";
 import { canvas, lamp, texture } from "./foundry";
 import { block } from "./masonry";
-import { type Point, paint, Sculpt } from "./sculpt";
+import { forMany, type Point, paint, Sculpt } from "./sculpt";
 
 const iron = "#2b323b",
   slate = "#394654",
@@ -209,7 +209,7 @@ export function quarry(g: Giant) {
     rand = random(361);
   const stonework = seaMist(paint());
   const houses = rowHouses();
-  const cranes = new InstancedMesh(crane(), stonework, 12);
+  const cranes = new InstancedMesh(crane(), forMany(stonework), 12);
   houses.count = cranes.count = 0;
   const stacks: Vector3[] = [];
   const o = new Object3D();

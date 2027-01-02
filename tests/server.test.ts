@@ -57,6 +57,17 @@ test("the server decides what a hunt brings home", async () => {
   expect((await post("town", key)).town.goods.bronze).toBe(300);
 });
 
+test("a hunt pays before the hunter has a name, and the name comes afterwards", async () => {
+  const { key } = await post("new");
+  expect((await post("hunt", key)).status).toBe(200);
+  clock += 120_000;
+  const first = await post("finish", key, { plates: 5, ending: "take" });
+  expect(first.won?.bronze).toBe(300);
+  expect(first.town).toMatchObject({ hunter: null, hunts: 1 });
+  const named = await post("hunter", key, { name: "Ren", dye: "moss" });
+  expect(named.town).toMatchObject({ hunter: { name: "Ren" }, hunts: 1, goods: { bronze: 300 } });
+});
+
 test("a hunt that tore off every plate pays and brings the giant down", async () => {
   const { key } = await post("new");
   await post("hunt", key);

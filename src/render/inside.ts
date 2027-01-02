@@ -116,7 +116,7 @@ export class InsideView {
       this.sun.target,
       this.heartLight,
     );
-    this.sun.castShadow = true;
+    this.sun.castShadow = quality.shadows;
     this.sun.shadow.mapSize.set(2048, 2048);
     const cam = this.sun.shadow.camera;
     cam.left = cam.bottom = -42;
@@ -125,8 +125,25 @@ export class InsideView {
     this.sun.shadow.bias = -0.0008;
     this.sun.shadow.normalBias = 0.15;
 
+    // Each floor, guard and find counts as one part, and each larger piece between them too.
+    shapes.parts =
+      6 +
+      hall.floors.filter((f) => !f.moves).length +
+      hall.spirits.length +
+      (hollow?.deposits.length ?? 0);
+    const stood = () => {
+      shapes.stood++;
+    };
     const ground = yield* shapes.of("country");
-    const land = yield* country(s, hall, !dead, ground, hollow ? () => hollow.tide : undefined);
+    const land = yield* country(
+      s,
+      hall,
+      !dead,
+      ground,
+      hollow ? () => hollow.tide : undefined,
+      stood,
+    );
+    stood();
     this.water = land.water;
     this.ripple = land.ripple;
     this.deep = land.deep;
@@ -141,12 +158,15 @@ export class InsideView {
     this.street =
       hall.street && (yield* StreetLook.build(s, hall.street, yield* shapes.of("street")));
     this.lung = hall.lung && new LungLook(s, hall.lung, yield* shapes.of("lung"));
+    stood();
     yield;
     this.buds = flowers(s, hall.buds, yield* shapes.of("flower"));
     this.pulse = hollow ? null : heart(s, yield* shapes.of("heart"));
+    stood();
     for (const d of hollow?.deposits ?? []) {
       yield;
       this.deposits.push(deposit(s, d));
+      stood();
     }
     for (const way of hollow?.shafts ?? []) {
       const light = shaft(4, 46);
@@ -172,6 +192,7 @@ export class InsideView {
       }),
     );
     s.add(this.pollen);
+    stood();
 
     yield;
     const pieces = spiritPieces(yield* shapes.of("spirits"));
@@ -182,10 +203,12 @@ export class InsideView {
       this.spirits.push(x);
       s.add(x.root);
       if (x.warning) s.add(x.warning);
+      stood();
     }
     const body = yield* shapes.of("hunter");
     yield;
     this.hunters = new HunterLook(s, hall, undefined, body);
+    stood();
     yield;
     this.shots = new InstancedMesh(
       new SphereGeometry(0.42, 8, 6),
@@ -208,6 +231,7 @@ export class InsideView {
       this.rings.push(ring);
       s.add(ring);
     }
+    stood();
   }
 
   /** The paint and its brush tile are also used on shore. Everything else belongs to this visit. */
@@ -229,6 +253,10 @@ export class InsideView {
     const mirror = this.water.uniforms.image.value as Texture;
     mirror.renderTarget?.dispose();
     this.sun.shadow.dispose();
+  }
+  /** How hard your foot comes down in this picture. */
+  get footfall() {
+    return this.hunters.footfall;
   }
 
   private readonly resize = () => {

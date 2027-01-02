@@ -1,4 +1,4 @@
-import { existsSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import {
   type Browser,
@@ -25,6 +25,7 @@ export function serve(folder: string): Site {
     "Cross-Origin-Opener-Policy": "same-origin",
     "Cross-Origin-Embedder-Policy": "require-corp",
   };
+  const packed = new Map<string, Uint8Array<ArrayBuffer>>();
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -33,7 +34,14 @@ export function serve(folder: string): Site {
       const file = join(root, path.endsWith("/") ? `${path}index.html` : path);
       if (!file.startsWith(root + sep) || !statSync(file, { throwIfNoEntry: false })?.isFile())
         return new Response("Not found", { status: 404 });
-      return new Response(Bun.file(file), { headers });
+      // Packed like on the real server, so that a slow line loads as much as there.
+      if (!/\.(html|js|css|json|svg)$/.test(file)) return new Response(Bun.file(file), { headers });
+      const body = packed.get(file) ?? Bun.gzipSync(readFileSync(file));
+      packed.set(file, body);
+      const type = Bun.file(file).type;
+      return new Response(body, {
+        headers: { ...headers, "Content-Type": type, "Content-Encoding": "gzip" },
+      });
     },
   });
   return { name: folder, url: `http://127.0.0.1:${server.port}`, stop: () => server.stop(true) };

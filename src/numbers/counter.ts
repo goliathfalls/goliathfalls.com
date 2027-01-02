@@ -60,6 +60,8 @@ interface Rules {
 export interface Field extends Rules {
   readonly map: number;
   readonly giant: { readonly chest: { readonly broken: boolean }; readonly isDirect?: boolean };
+  /** The first minute of a first visit. Its first part comes before the hunt. */
+  readonly opening?: { readonly isPrelude: boolean } | null;
 }
 export interface Hall extends Rules {
   /** Only the small dungeon has this. */
@@ -316,7 +318,8 @@ export class Counter {
     if (isInside) this.within = rules.time;
     else this.outside = rules.time;
     const v = this.visit;
-    if (!v) return;
+    // Whoever leaves in the prelude has not lost a hunt. They have not begun one.
+    if (!v || world.opening?.isPrelude) return;
 
     if (!isInside && world.outcome === "calm") {
       if (this.wasInside && this.hunt) v.reach(OUT);

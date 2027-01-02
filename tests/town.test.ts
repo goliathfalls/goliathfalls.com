@@ -8,6 +8,7 @@ import {
   cleanName,
   finishHunt,
   income,
+  isUntried,
   newTown,
   perks,
   price,
@@ -124,4 +125,13 @@ test("a building finished during a hunt helps at once, and only once", () => {
   expect(w.reserves).toBe(before + 15);
   w.supply({ reserves: 30, tear: 1.16, cooldown: 4 });
   expect(w.reserves).toBe(before + 30);
+});
+
+test("a town whose hunter has no name yet hunts, is paid, and is then no longer untried", () => {
+  const t = newTown(0);
+  expect(isUntried(t)).toBe(true);
+  expect(finishHunt(t, 5, "take", 120_000)).toMatchObject({ bronze: 300 });
+  const kept = readTown(JSON.stringify(t))!;
+  expect(kept).toMatchObject({ hunter: null, hunts: 1 });
+  expect(isUntried(kept)).toBe(false);
 });

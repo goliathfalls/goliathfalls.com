@@ -1,27 +1,34 @@
+// First, so that the speed report sees when the script starts.
+import "./marks";
 import { type Camera, Vector3 } from "three";
 import {
   breathGuide,
   farewell,
-  fightGuide,
   friendGuide,
+  guardLesson,
   hearing,
+  huntGuide,
   keelGuide,
-  knows,
   type Lessons,
+  openingGuide,
   STAGE_NAMES,
+  wayOf,
 } from "./guide";
 import { Controls } from "./input";
+import { load, whenLoaded } from "./loading";
+import { forSpeed, mark, withSpeed } from "./marks";
 import { openNumbers } from "./numbers/open";
 import { hasTools } from "./numbers/origin";
 import { Ahead } from "./render/ahead";
-import { Sound } from "./render/audio";
-import { bestLook, watchLook } from "./render/camera";
+import { watchLook } from "./render/camera";
+import { PageSound } from "./render/ears";
 import Forge from "./render/forge.worker?worker&inline";
 import type { InsideView } from "./render/inside";
 import { View } from "./render/scene";
 import { openTape } from "./replay";
 import { createBot } from "./sim/bot";
 import { calmBot } from "./sim/calm-bot";
+import { CAMP, woodFor } from "./sim/camp";
 import type { Colossus } from "./sim/colossus";
 import { type Fighter, type Input, idle } from "./sim/fighter";
 import { rig } from "./sim/gear";
@@ -38,31 +45,34 @@ import { createKeelpickerBot } from "./sim/keelpicker-bot";
 import { bodyGood, isDone, LANDS } from "./sim/round";
 import { stageOf, WORN, worn } from "./sim/stages";
 import { createSwingBot } from "./sim/swing-bot";
-import { DYES, type Ending, perks } from "./sim/town";
+import { DYES, type Ending, isUntried, perks } from "./sim/town";
 import { T } from "./sim/tuning";
 import { CUTTERS } from "./sim/weapons";
 import { eye, World } from "./sim/world";
-import { bulkText, canGive, DONE, goodsText, needText, WAY } from "./town/goods";
+import { canGive, gainText, goodsText } from "./town/goods";
 import { openTown } from "./town/store";
 import { hollowStep, insideStep, type Mark, type Step, shoreStep } from "./way";
-import { forThumbs, INTRO_TIME, INTROS, lineFor } from "./words";
+import { INTRO_TIME, INTROS, pressTo, sayFor } from "./words";
 
 const $ = <E extends HTMLElement>(id: string) => document.getElementById(id) as E;
 /** Only the online version is built with the address of its website. The ZIP has no outside links. */
 const website: string | undefined = import.meta.env.VITE_WEBSITE;
 if (website) {
   const about = document.createElement("a");
-  about.className = "button quiet";
   about.textContent = "About the game";
   about.href = website;
   // A new tab, so that a hunt on pause stays open.
   about.target = "_blank";
   about.rel = "noopener";
-  document.querySelector(".actions")!.append(about);
+  $("more").append(about);
 }
 const town = openTown();
-const numbers = openNumbers(town);
-const query = new URLSearchParams(location.search);
+const numbers = withSpeed(openNumbers(town));
+const query = forSpeed(new URLSearchParams(location.search));
+/** Opened with a tool parameter: nobody is greeted, and nothing starts by itself. */
+const isTool = hasTools(query);
+/** A first visit begins with the opening. Built with `VITE_OPENING=off`, it begins at the camp. */
+const hasOpening = import.meta.env.VITE_OPENING !== "off" || query.has("opening");
 /** `?bot` lets the computer play. Used for checks on other machines and for recordings. */
 const tape = openTape(query);
 const watching = query.has("bot") || tape.isReplay;
@@ -73,10 +83,13 @@ const mapOf = () => {
   const { round } = town.read();
   return isDone(round) ? 0 : round.map;
 };
+const map = tape.replay?.map ?? (query.has("map") ? Number(query.get("map")) || 0 : mapOf());
 const world = new World(
   seed,
-  tape.replay?.map ?? (query.has("map") ? Number(query.get("map")) || 0 : mapOf()),
+  map,
   tape.replay?.size ?? (Number(query.get("company")) || T.company.size),
+  // Milder until the village has beaten Breakpalm once.
+  tape.replay ? tape.replay.isFirst : map === 0 && !watching && !town.read().fallen.breakpalm,
 );
 /** The giants you spared come to help in the last hunt. `?friends=0,1` brings them for a look. */
 world.invite(
@@ -87,6 +100,7 @@ world.invite(
       : town.read().round.friends,
 );
 const outside = world.join()!;
+mark("world");
 tape.begin(world, seed);
 /** The hunter you control now. Going inside gives you a fresh one. */
 let me: Fighter = outside;
@@ -97,7 +111,10 @@ let spared = query.get("bot") === "spare" || query.has("spared");
 /** What you carried out of the body so far. The shared goal of a map takes it from here. */
 const spoils = noGoods();
 let visits = 0;
+const sound = new PageSound(world.map);
+if (!watching && !query.has("manual")) sound.wake();
 const view = openView();
+mark("view");
 /** Makes the next hall ready while you are still outside. */
 const ahead = new Ahead(view.renderer, view.quality, () => new Forge());
 /** The country in this giant. How many can follow you in is known at the wound. */
@@ -105,7 +122,6 @@ const country = new Inside(seed, 1, 1, WAYS[world.map]);
 let den: Hollow | null = null;
 const controls = new Controls($("view"));
 numbers.watch(world, view, controls, () => hall);
-const sound = new Sound();
 const bot =
   query.get("bot") === "swing"
     ? createSwingBot()
@@ -116,6 +132,35 @@ const bot =
         : createBot(query.get("bot") === "bait");
 const insideBot = createInsideBot(query.get("bot") === "spare" ? "spare" : "take");
 const hollowBot = createHollowBot();
+
+/** What the gold button in the menu does, such as "hunt". It is clicked or tapped. */
+let asked = "hunt";
+function ask(what = asked) {
+  asked = what;
+  $("play").textContent = pressTo(controls.hands, what, controls.padName);
+}
+/** A text in the words of what the player holds. */
+const say = (text: string) => sayFor(controls.hands, text, controls.padName);
+/** The keys that stand in the page itself. */
+const caps = [...document.querySelectorAll<HTMLElement>("#hud kbd:not(.thumbs)")].map((cap) => ({
+  cap,
+  text: cap.textContent ?? "",
+}));
+let held = "";
+/** Somebody put the mouse down and took a controller, or the other way round. */
+function nameKeys() {
+  const now = `${controls.hands} ${controls.padName}`;
+  if (now === held) return;
+  held = now;
+  ask();
+  for (const { cap, text } of caps) cap.textContent = say(text);
+}
+/** One line under the title, or none. */
+function lead(text: string) {
+  $("lead").textContent = text;
+  $("lead").hidden = !text;
+}
+ask();
 
 let started = watching;
 /** False only until the first hunt starts. The menu then shows the town instead of the battle. */
@@ -138,6 +183,8 @@ const learn = (what: keyof Lessons) => {
   lessons[what] = (lessons[what] ?? 0) + 1;
 };
 let ended = false;
+/** Nobody has hunted for this town before. */
+let isFirstHunt = false;
 /** Seconds left to watch the giant go down before you are inside it. */
 let falling = 0;
 /** The town is looked at once a second, so a building finished during the hunt appears in it. */
@@ -156,11 +203,13 @@ const shown = new Vector3(0, 0, -1);
 /** Some computers have 3D switched off. Say so instead of showing a dead page. */
 function openView() {
   try {
-    return new View($<HTMLCanvasElement>("view"), world);
+    return new View($<HTMLCanvasElement>("view"), world, !query.has("manual"));
   } catch (error) {
+    $("menu").hidden = false;
     $("title").textContent = "No 3D here";
     $("lead").textContent =
       "This browser could not start 3D graphics. Turn on hardware acceleration in its settings, or try another browser.";
+    $("lead").hidden = false;
     $("play").hidden = true;
     throw error;
   }
@@ -182,13 +231,14 @@ function visitTown(now: number) {
     world.portalOpen = phase === "portal" && !isFilling;
     view.isWaiting = phase === "gather" || isFilling;
     tape.equip(state.gear);
-    if (!begun && state.round.phase !== "hunt") {
-      $("lead").textContent = WAY[state.round.phase];
-      $("play").textContent = "Go to the shore";
-    }
-    if (!begun && isDone(state.round)) {
-      $("lead").textContent = DONE;
-      $("play").textContent = "Begin again";
+    if (!begun && isDone(state.round)) ask("begin again");
+    else if (!begun && state.round.phase !== "hunt") {
+      lead(
+        state.round.phase === "portal"
+          ? "The portal is open."
+          : `The way on lies in the body of ${LANDS[state.round.map]}.`,
+      );
+      ask("go to the shore");
     }
     drawWay();
   }
@@ -198,13 +248,19 @@ function visitTown(now: number) {
   view.dye(dye);
 }
 
-/** In the menu: what the portal still needs, and the way to give it without leaving the shore. */
+/** The giant of this map lies dead or asleep already, so the title shows the town instead. */
+const mapIsDown = () => !isTool && home.round.phase !== "hunt" && !isDone(home.round);
+
+/** In the menu: the way to give the portal what it needs without leaving the shore. */
 function drawWay() {
   const { round, goods } = town.read();
-  $("way").hidden = round.phase === "hunt";
-  $("way").textContent = round.phase === "portal" ? "The portal is open." : needText(round);
-  $("give").hidden = round.phase !== "gather";
-  $<HTMLButtonElement>("give").disabled = !canGive(round, goods);
+  $("opening").hidden =
+    !hasOpening || begun || isTool || round.phase !== "hunt" || !world.giant.isDirect;
+  // After the first hunt there is one way on: the village.
+  $("give").hidden = onward === meet || !canGive(round, goods);
+  // Thumbs need no list of keys, so for them the panel may have nothing in it.
+  const isPhone = document.body.classList.contains("touched");
+  $("controls").hidden = isPhone && !website && $("opening").hidden;
 }
 $("give").onclick = async () => {
   const error = await town.give();
@@ -215,16 +271,6 @@ $("give").onclick = async () => {
   $("spoils").hidden = false;
 };
 
-/** A line to read where the game waits anyway. */
-function tell(land: number) {
-  const isPhone = document.body.classList.contains("touched");
-  $("line").textContent = lineFor(land, isPhone, Math.random());
-  $("line").hidden = false;
-}
-if (!watching) tell(world.map);
-if (!world.giant.isDirect)
-  $("lead").textContent =
-    "It walks toward the town. You are too small to break it, so make it break itself.";
 for (const row of document.querySelectorAll<HTMLElement>("[data-fight]"))
   row.hidden = (row.dataset.fight === "cut") !== world.giant.isDirect;
 $("cable").style.setProperty("--cracks", `${T.stages[0] * 100}%`);
@@ -258,6 +304,8 @@ const sight = (out: Vector3) => (!hall && view.swung ? out.copy(view.swung) : co
 
 /** Point the throw at what the crosshair covers, even though the camera sits behind the player. */
 function aimed(input: Input) {
+  // The lens of the opening stands somewhere else. The hunter aims where they look.
+  if (!hall && view.isAway) return input;
   const camera = (hallView ?? view).camera;
   const dir = (!hall && view.swung) || input.look;
   const aim = (hall ?? world).aimAt(camera.position, dir, me.rig.range + 12);
@@ -390,6 +438,8 @@ function react() {
         if (e.part === "helps") sound.impact(view.kick(e.at, 60));
         break;
       case "heard":
+        // In the opening the bell rings once, and no ring lies around the hunter yet.
+        if (world.opening?.isPrelude) break;
         view.heard(e.at, e.loud);
         if (e.fresh && e.loud >= 1) sound.heard();
         break;
@@ -399,6 +449,26 @@ function react() {
       case "onward":
         if (e.who === me.id && !ended) void walkOn();
         return;
+      case "surf":
+        view.surf(e.at);
+        sound.impact(0.85);
+        break;
+      case "swat":
+        view.swat(e.at, e.move, e.weight, e.fell, me);
+        sound.blow(e.move, true, e.weight, "deep");
+        if (e.fell) sound.crack(1);
+        break;
+      case "wood":
+        sound.wood();
+        break;
+      case "camp":
+      case "crush":
+        sound.haul(true);
+        break;
+      case "bell":
+        view.ringBell();
+        sound.heard(4);
+        break;
       case "won":
         sound.rip();
         sound.roar();
@@ -410,13 +480,15 @@ function react() {
         pay("lost");
         end(
           e.why === "town" ? "It reached the town" : "The company is gone",
+          "hunt again",
+          again,
           e.why === "town"
             ? world.map === 2
-              ? "Be beside it when it whistles. A shutter only tears while it breathes in."
+              ? "Be beside it when it whistles."
               : world.map === 1
-                ? "Hook the wheel each time it digs its claws in. Lead its rolls out to sea."
-                : "Cut both plates off one leg first. It cannot walk on its knees."
-            : "Nobody is left to take your place. Dodge through the rings on the ground.",
+                ? "Hook the wheel when it digs its claws in."
+                : "Cut both plates off one leg first."
+            : "Dodge through the rings on the ground.",
         );
         break;
     }
@@ -441,7 +513,8 @@ function announce(isFalling: boolean) {
     "You go in through the wound. Find its heart, past the guards inside.";
 }
 /** The small dungeon of the next visit. Each visit has its own. */
-const nextDen = () => new Hollow(seed + 977 * (visits + 1), 1, 1, spared, bodyGood(world.map));
+const nextDen = (living = spared) =>
+  new Hollow(seed + 977 * (visits + 1), 1, 1, living, bodyGood(world.map));
 /** Through the split on its back: a small dungeon in the body. */
 function descend() {
   if (den?.living !== spared) den = nextDen();
@@ -476,20 +549,11 @@ async function walkOn() {
   if (round.map === LANDS.length - 1)
     end(
       "Every land is free",
+      "go home",
+      next,
       farewell(round.spared ? [...round.friends, round.map] : round.friends),
-      "Home",
-      next,
-      "Your town is safe.",
     );
-  else
-    end(
-      "Another shore",
-      `The water closes behind you. ${LANDS[round.map + 1]} walks toward your town.`,
-      "Step out",
-      next,
-      "It is bigger than the last one.",
-    );
-  if (round.map < LANDS.length - 1) tell(round.map + 1);
+  else end("Another shore", "step out", next, `${LANDS[round.map + 1]} walks toward your town.`);
   const error = await town.onward();
   if (!error) return;
   onward = goOut;
@@ -501,8 +565,11 @@ function goOut() {
   tape.out(spared, isFirstTrip);
   hallView?.leave();
   hall = hallView = null;
-  den = nextDen();
-  ahead.start(den);
+  // Made ready while the game loaded, when this giant was down already.
+  if (!den || den.living !== spared || !ahead.holds(den)) {
+    den = nextDen();
+    ahead.start(den);
+  }
   me = outside;
   if (world.outcome === "calm") world.stepOut(outside);
   else world.rest(spared);
@@ -525,6 +592,7 @@ function reactInside(hall: Inside, view: InsideView) {
     if ("who" in e && e.who !== me.id) continue;
     switch (e.type) {
       case "strike":
+        if (e.hit) drilled.hits++;
         view.strike(e.at, e.hit, e.heavy);
         sound.strike(e.hit);
         if (e.hit) freeze = e.heavy ? 0.07 : 0.03;
@@ -535,6 +603,7 @@ function reactInside(hall: Inside, view: InsideView) {
         if (e.caught) freeze = 0.05;
         break;
       case "hook":
+        drilled.hooks++;
         sound.hook(e.plate);
         break;
       case "miss":
@@ -554,7 +623,7 @@ function reactInside(hall: Inside, view: InsideView) {
         break;
       case "out":
         light = 0.8;
-        bring("Back in the daylight", "You carried out");
+        bring("Back in the daylight");
         break;
       case "gone":
         view.burst(e.at, 26);
@@ -570,6 +639,7 @@ function reactInside(hall: Inside, view: InsideView) {
         sound.snap();
         break;
       case "hurt":
+        drilled.hurts++;
         flash = Math.min(0.8, 0.3 + e.damage / 70);
         sound.hurt();
         break;
@@ -610,31 +680,21 @@ function reactInside(hall: Inside, view: InsideView) {
         if (e.choice === "take") {
           sound.rip();
           pay("take");
-          end(
-            "The heart is yours",
-            "The mountain lies down where it stood. Nobody lives inside it now. Next: the portal to the next land, beside its body.",
-            "Walk out to the body",
-            goOut,
-          );
+          end("The heart is yours", "walk out", goOut);
         } else {
           spared = true;
           sound.bloom();
           pay("spare");
-          end(
-            "You let it live",
-            "You leave its country as you found it. The mountain lies down and sleeps. Next: the portal to the next land, beside it.",
-            "Walk out to the giant",
-            goOut,
-          );
+          end("You let it live", "walk out", goOut);
         }
         break;
       case "lost":
         if (hall instanceof Hollow) {
-          bring("The sea took half", "They pulled you out by the cable with");
+          bring("The sea took half");
           break;
         }
         pay("lost");
-        end("The company is gone", "Nobody is left to follow you in.");
+        end("The company is gone", "hunt again", again);
         break;
     }
   }
@@ -643,21 +703,13 @@ function reactInside(hall: Inside, view: InsideView) {
 const list = (goods: Goods) => goodsText(goods) || "nothing";
 
 /** The end of a small dungeon: its goods, and the way back to the body. */
-function bring(title: string, lead: string) {
+function bring(title: string) {
   const { carried } = hall as Hollow;
   addGoods(spoils, carried);
   isFirstTrip = !watching && town.read().round.phase === "gather";
   if (!watching) void bringHome(town.haul({ ...carried }));
-  const isLast = world.map === LANDS.length - 1;
-  end(
-    title,
-    `${lead} ${list(carried)}.`,
-    isFirstTrip ? "To the portal" : spared ? "Back to the giant" : "Back to the body",
-    goOut,
-    isFirstTrip
-      ? `${list(carried) === "nothing" ? "" : "That is for your town. "}Meanwhile the company found all that the portal${isLast ? "" : " to the next land"} needs.`
-      : `So far: ${list(spoils)}.`,
-  );
+  end(title, isFirstTrip ? "see the portal" : "go back", goOut);
+  drawGain(gainText(carried));
 }
 
 function hudHollow(hall: Hollow, view: InsideView) {
@@ -727,22 +779,31 @@ function hudInside(hall: Inside, view: InsideView) {
           : hall.area === 1 && hall.lung?.isIn && hall.lung.clock < 1.6
             ? "It breathes in! The wind blows toward the edge"
             : "";
+  if (me.dodge > 0 && !wasDodging) drilled.dodges++;
+  wasDodging = me.dodge > 0;
   const lesson =
-    hall.area === 0 && hall.time < 9
-      ? "Left mouse to strike. Hook a guard to pull it close"
-      : hall.area === 0 && hall.time < 18
-        ? "When a mask glows, dodge with Space"
-        : streetHint(hall) || lungHint(hall) || saltHint(hall);
+    guardLesson(drilled, hall.area) || streetHint(hall) || lungHint(hall) || saltHint(hall);
   step.hint = urgent || step.hint || lesson;
   show(step, view.camera);
 }
 
+/** What was done inside so far, for the hints about it. */
+const drilled = { hits: 0, hurts: 0, dodges: 0, hooks: 0 };
+let wasDodging = false;
+
 /** Puts a step on the screen: where you are, what to do, and a pointer to it. */
 function show(step: Step, camera: Camera) {
   $("where").textContent = step.where;
-  $("goal").textContent = step.goal;
-  $("hint").textContent = step.hint;
+  $("goal").textContent = say(step.goal);
+  $("hint").textContent = say(step.hint);
   point(step.marks, camera);
+}
+/** Whether a place can be seen, a little away from the edge. */
+function isInPicture(at: Vector3, camera: Camera) {
+  const p = from.copy(at).applyMatrix4(camera.matrixWorldInverse);
+  if (p.z > 0) return false;
+  p.applyMatrix4(camera.projectionMatrix);
+  return Math.abs(p.x) < 0.9 && Math.abs(p.y) < 0.9;
 }
 const marks = [...document.querySelectorAll<HTMLElement>(".mark")];
 function point(at: Mark[], camera: Camera) {
@@ -757,7 +818,9 @@ function point(at: Mark[], camera: Camera) {
     // Behind you everything is mirrored, and straight behind is neither left nor right.
     let x = isBehind ? -p.x : p.x;
     let y = isBehind ? Math.min(-p.y, -0.3) : p.y;
-    const over = Math.max(Math.abs(x) / 0.9, y / 0.6, -y / 0.45);
+    // The words under it need room too, which counts on an upright phone.
+    const wide = Math.min(0.9, 1 - 110 / innerWidth);
+    const over = Math.max(Math.abs(x) / wide, y / 0.6, -y / 0.45);
     const isAway = isBehind || over > 1;
     if (isAway) {
       x /= over || 1;
@@ -805,50 +868,89 @@ function cable(torn: number, tearing: string, useless = "") {
   $("cable-text").textContent =
     me.strain > 0.72
       ? "Too tight: move toward it or let go"
-      : useless || (now ? "Now! Left mouse" : me.taut > 0 ? tearing : "Haul with left mouse");
+      : useless || say(now ? "Now! Left mouse" : me.taut > 0 ? tearing : "Haul with left mouse");
   $("cable").className = now ? "now" : "";
   scale("tear", torn);
   scale("strain", me.strain);
 }
 
-function end(
-  title: string,
-  lead: string,
-  button = "Hunt again",
-  next = () => location.reload(),
-  note = "",
-) {
+const again = () => location.reload();
+function end(title: string, todo: string, next: () => void, tip = "") {
   ended = true;
-  onward = next;
-  $("line").hidden = true;
+  // After the first hunt, won or lost, the village shows what it was for. Nobody has to fill in a name.
+  onward = isFirstHunt ? meet : next;
+  const isWon = hall instanceof Inside && hall.outcome !== "lost";
+  const total = Math.floor(world.time + (hall?.time ?? 0));
+  took = isWon ? `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}` : "";
+  drawGain([]);
   setTimeout(() => {
     if (tape.isReplay) return;
     started = false;
-    document.exitPointerLock?.();
+    controls.rest();
     $("title").textContent = title;
-    const total = world.time + (hall?.time ?? 0);
-    const torn = world.giant.plates.filter((p) => p.broken).length;
-    $("lead").textContent =
-      `${lead} ${note || `${torn} of ${world.giant.plates.length} plates torn off. The hunt took ${Math.floor(total / 60)} min ${Math.floor(total % 60)} s.`}`;
-    $("play").textContent = button;
-    $("menu").hidden = false;
+    lead(tip);
+    ask(isFirstHunt ? "meet the village" : todo);
+    showMenu();
     $("hud").hidden = true;
   }, 2600);
 }
+/** How long the hunt took, such as "3:02". Empty when it was lost. */
+let took = "";
+/** What you bring home, and the time it took. */
+function drawGain(gains: readonly string[]) {
+  const all = [...gains, took].filter(Boolean);
+  $("spoils").replaceChildren(
+    ...all.flatMap((text) => {
+      const part = document.createElement("span");
+      part.textContent = text;
+      return [part, " "];
+    }),
+  );
+  $("spoils").hidden = !all.length;
+}
 
+/** To the village, once it has what the hunt earned. */
+async function meet() {
+  showMenu();
+  $<HTMLButtonElement>("play").disabled = true;
+  await paid;
+  location.href = "./town.html";
+}
+/** The menu holds the switch for counting, so a page that hides it has not shown that yet. */
+function showMenu() {
+  if ($("menu").hidden) shownAt = performance.now();
+  ask();
+  $("menu").hidden = false;
+  numbers.stay();
+}
+/** When the menu came up. Whoever was still striking then must not click it away unread. */
+let shownAt = Number.NEGATIVE_INFINITY;
+const REST = 900;
+/** A click beside the words counts for the gold button, unless a panel is open. It closes that. */
+$("menu").onclick = (e) => {
+  if (e.target !== $("menu")) return;
+  const open = document.querySelectorAll<HTMLDetailsElement>("#menu details[open]");
+  for (const panel of open) panel.open = false;
+  const play = $<HTMLButtonElement>("play");
+  if (open.length || play.hidden || performance.now() - shownAt < REST) return;
+  play.click();
+};
+
+let paid: Promise<void> = Promise.resolve();
 /** Sends what was earned to the town. What the computer plays earns nothing. */
 function pay(ending: Ending) {
   if (watching) return;
-  const { map } = town.read().round;
   const torn = world.giant.plates.filter((p) => p.broken).length;
-  const bulk = ending === "lost" ? "" : ` ${LANDS[map]} itself gave ${bulkText(map)}.`;
-  void bringHome(town.finish(torn, ending), bulk);
+  const wood = woodFor(town.read().hunts, world.opening?.logs.held);
+  paid = bringHome(town.finish(torn, ending, wood));
 }
-async function bringHome(sent: ReturnType<typeof town.finish>, bulk = "") {
+async function bringHome(sent: ReturnType<typeof town.finish>) {
   const { won, error } = await sent;
-  const text = won && goodsText(won);
-  $("spoils").textContent = error || `You bring home ${text || "nothing"}.${bulk}`;
-  $("spoils").hidden = false;
+  if (won) drawGain(gainText(won));
+  if (error) {
+    $("spoils").textContent = error;
+    $("spoils").hidden = false;
+  }
   drawWay();
 }
 
@@ -914,7 +1016,7 @@ function hud() {
         ? keelGuide(g, me)
         : (friendGuide(world.friends, g, me) ?? breathGuide(g, me));
     $("goal").textContent = words.goal;
-    $("hint").textContent = swing || words.hint;
+    $("hint").textContent = say(swing || words.hint);
     return;
   }
   if (!(g instanceof Giant)) return;
@@ -936,7 +1038,9 @@ function hud() {
               ? "Cut off the chest plate, or break the other leg"
               : loose
                 ? "That plate is loose. Cut it off!"
-                : "Cut both plates off one leg";
+                : g.isLate
+                  ? "It is close to the town! Cut its leg plates"
+                  : "Cut both plates off one leg";
   // Always something to fly to.
   const target = g.chest.broken
     ? null
@@ -948,28 +1052,48 @@ function hud() {
             (p, q) =>
               q.tear - p.tear || p.box.pos.distanceTo(me.pos) - q.box.pos.distanceTo(me.pos),
           )[0];
+  const first = world.opening && !world.opening.isOver ? world.opening : null;
+  const logs = first?.isPrelude ? first.logs.held : 0;
+  $("wood").hidden = !logs;
+  $("wood").lastElementChild!.textContent =
+    logs < CAMP.needs ? `${logs}/${CAMP.needs}` : String(logs);
   if (g.bareFor > 0 && near === g.chest && !wasBare) learn("bare");
   wasBare = g.bareFor > 0 && (wasBare || near === g.chest);
-  if (target && !isNear) point([{ at: target.middle(new Vector3()), label: "Plate" }], view.camera);
+  if (target && !isNear && !first)
+    point([{ at: target.middle(new Vector3()), label: "Plate" }], view.camera);
+  const lit = first && !view.isAway ? wayOf(first, me) : null;
+  const isLost = !!lit && !isInPicture(lit, view.camera);
+  if (isLost && lit) point([{ at: lit, label: first?.isPrelude ? "Camp" : "Light" }], view.camera);
+  hasSlipped ||= wasTethered && me.state === "ground";
+  wasTethered = me.state === "tether";
   const hasArrived = isNear && me.state === "climb";
   if (hasArrived && !wasThere) learn("stick");
   wasThere = hasArrived;
-  let hint = g.chest.broken ? "" : fightGuide(g, me, near, lessons);
-  if (!hint && me.state === "ground") {
-    if (lostSight(g)) hint = "It is behind you. Turn around";
-    else if (!knows(lessons, "stick"))
-      hint = aim?.plate
-        ? "Tap right mouse to fly to the plate"
-        : me.pos.distanceTo(g.body) > 95
-          ? "Run with the company. W to move"
-          : "Aim at a green plate";
-  }
+  // Leapt off, not thrown off.
+  if (wasClimbing && me.state === "air" && me.sinceHurt > 0.5) learn("off");
+  wasClimbing = me.state === "climb";
+  const isFlying = me.state === "zip" || me.state === "swing";
+  if (isFlying && !wasFlying) learn("fly");
+  wasFlying = isFlying;
+  const hint = huntGuide(g, me, near, lessons, {
+    aimed: aim?.plate,
+    isBehind: me.state === "ground" && lostSight(g),
+    isLost: !!target && !isInPicture(target.middle(new Vector3()), view.camera),
+    hasSlipped,
+  });
   const pace = Math.hypot(me.vel.x, me.vel.z);
   if (me.state === "ground" && pace > 2 && pace < T.fighter.quiet + 1) crept++;
-  const words = hint || swing || hearing(g, me, crept > 90);
-  $("hint").textContent = document.body.classList.contains("touched") ? forThumbs(words) : words;
+  const words = first
+    ? openingGuide(first, me, near, aim?.plate, isLost, hasSlipped)
+    : hint || swing || hearing(g, me, crept > 90);
+  $("hint").textContent = say(words);
 }
 let wasThere = false;
+let wasClimbing = false;
+let wasFlying = false;
+/** Pressed the hook too long for a tap, and let go again without a flight. */
+let hasSlipped = false;
+let wasTethered = false;
 let wasBare = false;
 /** The wipe that is coming was meant for you. */
 let isWipedAt = false;
@@ -1012,10 +1136,10 @@ function swingHint() {
     (g instanceof Hushbill && ["hush", "stab"].includes(g.breath));
   if (me.hook?.plate && (me.airTime > 6 || isBusy)) return "";
   const at = me.airTime % 9;
-  const isPhone = document.body.classList.contains("touched");
+  const isPhone = controls.hands === "thumbs";
   if (at < 3)
     return isPhone
-      ? "Push left or right to swing. Let go of the stick and you hang still"
+      ? "Push left or right to swing. Let go and you hang still"
       : "Hold A or D to swing. Hands off, and you hang still";
   if (at < 6)
     return isPhone
@@ -1059,6 +1183,7 @@ function advance(computer: boolean) {
     controls.keepsTaps = false;
     hall.send(me.id, numbers.hold(computer ? own() : aimed(controls.read(T.step))));
     hall.step();
+    sound.step(world, hall, me, hallView.camera.position);
     numbers.step(hall, me);
     reactInside(hall, hallView);
     return;
@@ -1067,6 +1192,7 @@ function advance(computer: boolean) {
   controls.keepsTaps = world.giant.isDirect;
   world.send(me.id, numbers.hold(computer ? own() : aimed(controls.read(T.step))));
   world.step();
+  sound.step(world, null, me, view.camera.position);
   numbers.step(world, me);
   react();
   if (world.outcome !== "calm" || hall) return;
@@ -1078,6 +1204,7 @@ function advance(computer: boolean) {
 
 function frame(now: number) {
   numbers.begin(now);
+  readPad();
   if (!manual) next = requestAnimationFrame(frame);
   if (!manual) view.pace((now - last) / 1000);
   // The first picture can carry a time from before the page was ready.
@@ -1105,12 +1232,7 @@ function frame(now: number) {
     goal.y = Math.min(goal.y, 0.35);
     shown.lerp(goal.normalize(), 1 - Math.exp(-2.5 * dt)).normalize();
     look.copy(shown);
-  } else {
-    const isDirect = !hall && world.giant.isDirect && world.outcome === "fighting";
-    const better = live && bestLook(me, from, isDirect ? controls.look(look) : undefined);
-    if (better) controls.guide(better, dt);
-    controls.look(look);
-  }
+  } else controls.look(look);
   tape.frame(behind / T.step);
   if (hall && hallView) {
     hallView.draw(hall, me, look, dt, time);
@@ -1119,10 +1241,12 @@ function frame(now: number) {
       if (hall instanceof Hollow) hudHollow(hall, hallView);
       else hudInside(hall, hallView);
     }
-  } else if (!begun && world.outcome === "fighting") view.overview(time);
+  } else if (!begun && world.outcome === "fighting") view.title(world, me, mapIsDown(), dt, time);
   else {
     view.idle = watching ? Number.POSITIVE_INFINITY : controls.idle;
     view.draw(world, me, look, dt, time);
+    const left = view.takeTurn();
+    if (left) controls.turn(-left.x, -left.y);
     placeCross();
     if (!$("hud").hidden && falling <= 0) {
       if (world.outcome === "calm") hudCalm();
@@ -1131,7 +1255,12 @@ function frame(now: number) {
   }
   // The menu already makes the country inside ready, so a fight seldom has to.
   if (!hall) ahead.step();
-  $("intro").hidden = !!hall || world.outcome !== "fighting" || world.time > INTRO_TIME;
+  $("intro").hidden =
+    !!hall || !!world.opening || world.outcome !== "fighting" || world.time > INTRO_TIME;
+  document.body.classList.toggle("opening", !hall && view.isAway);
+  document.body.classList.toggle("learning", !hall && !!world.opening && !world.opening.isOver);
+  $("pause").hidden = !live || watching || ended || falling > 0;
+  $("skip").hidden = !live || watching || !world.opening?.isPrelude;
   light = Math.max(0, light - dt * 0.55);
   $("light").style.opacity = String(light);
   flash = Math.max(0, flash - dt * 1.4);
@@ -1149,6 +1278,8 @@ function frame(now: number) {
           ? "hunt"
           : "calm",
   );
+  const seen = hallView ?? view;
+  sound.picture(world, hall, me, seen.camera.position, live ? seen.footfall : 0, time);
   numbers.end(live);
 }
 
@@ -1157,22 +1288,86 @@ $("play").onclick = () => {
     ended = false;
     $("spoils").hidden = true;
     onward();
+    if (onward === meet) return;
   }
+  // It was on the screen until now, also when the town has not answered yet.
+  numbers.stay();
   sound.start();
+  setOut();
+  controls.lock();
+};
+/** Anyone who has hunted here can see the opening again, before they set out. */
+$("opening").onclick = () => {
+  openUp();
+  $("play").click();
+};
+/** The opening goes before this hunt. Any key, click or touch cuts its picture short. */
+function openUp() {
+  world.playOpening();
+  if (!world.opening) return;
+  whenLoaded(() =>
+    setTimeout(() => {
+      for (const type of ["keydown", "pointerdown"])
+        window.addEventListener(type, () => view.skip(), { capture: true, once: true });
+    }),
+  );
+}
+/** Past the first minute, to the camp that it builds. */
+function skipOpening() {
+  if ($("skip").hidden) return;
+  view.skip();
+  world.skipOpening();
+  controls.yaw = Math.PI;
+}
+$("skip").onclick = skipOpening;
+window.addEventListener("keydown", (e) => {
+  if (e.code === "Enter" && !e.repeat) skipOpening();
+});
+/** Into the hunt. */
+function setOut() {
   if (!begun) {
-    const { round } = town.read();
-    if (round.phase === "hunt") void town.hunt();
-    else {
+    const { round, hunts } = town.read();
+    isFirstHunt = !isTool && hunts === 0;
+    if (round.phase === "hunt") {
+      // Who knows the hunt sets out from the camp. Links with a tool keep their own start.
+      if (!isTool && !world.opening) world.startAtCamp();
+      void town.hunt();
+    } else {
       // The giant of this map is down already. Go on where you left off.
       spared = round.spared;
       goOut();
     }
   }
   started = begun = true;
-  controls.lock();
+  controls.active = true;
   $("menu").hidden = true;
   $("hud").hidden = false;
-};
+}
+/**
+ * A first visit has no menu to click on. Browsers let a page make sound and hold the mouse only
+ * after a key or a click, so the first one does both.
+ */
+function wake(e: Event) {
+  if (e instanceof KeyboardEvent && e.code === "Escape") return;
+  for (const type of HANDS) window.removeEventListener(type, wake, true);
+  if (!controls.active) return;
+  sound.start();
+  controls.lock();
+}
+const HANDS = ["keydown", "mousedown", "pointerup"];
+function start() {
+  // Who leaves while the game loads was here too.
+  numbers.stay();
+  if (hasOpening) openUp();
+  setOut();
+  // Somebody who came from another page of the game has clicked already.
+  whenLoaded(() => {
+    if (navigator.userActivation?.hasBeenActive) sound.start();
+    for (const type of HANDS) window.addEventListener(type, wake, true);
+    // Ready while nobody looks: the hunt waits for them.
+    if (!manual && document.hidden) pause();
+  });
+}
 const drawMusic = () => {
   $("music").textContent = `M, now ${sound.style}`;
 };
@@ -1183,25 +1378,48 @@ window.addEventListener("keydown", (e) => {
   drawMusic();
 });
 document.addEventListener("pointerlockchange", () => {
-  if (controls.locked || ended || watching) return;
-  $("title").textContent = "Paused";
-  $("lead").textContent = "The mountain waits. For now.";
-  $("play").textContent = "Continue";
-  $("menu").hidden = false;
+  if (!controls.locked) pause();
 });
-// A first visit begins with your hunter. Links with a seed or a computer player skip that.
-if (!hasTools(query))
+/** Also without a captured mouse: on a phone, with a controller, or where the browser refuses it. */
+function pause() {
+  if (ended || watching || !started || !$("menu").hidden) return;
+  controls.rest();
+  $("title").textContent = "Paused";
+  lead("");
+  ask("go on");
+  showMenu();
+}
+$("pause").onclick = pause;
+window.addEventListener("keydown", (e) => {
+  if (e.code === "Escape") pause();
+});
+// Somebody looked at another app or tab. The giant must not walk on the moment they are back.
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) pause();
+});
+/** The controller in the menu: one button for the gold one, and one to stop and go on. */
+function readPad() {
+  const pressed = controls.padPress();
+  nameKeys();
+  if (!pressed || watching) return;
+  if ($("menu").hidden) {
+    if (pressed === "menu") pause();
+  } else if (!$("play").hidden && performance.now() - shownAt > REST) $("play").click();
+}
+// A first visit begins in the game. Links with a seed or a computer player wait for a click.
+$("menu").hidden = watching || query.has("opening") || (!isTool && town.isNew);
+$("hud").hidden = !watching;
+if (query.has("opening") && !tape.isReplay) watching ? openUp() : start();
+else if (!isTool && town.isNew) start();
+else if (!isTool)
   void town.ready.then(() => {
     if (started) return;
-    if (!town.read().hunter) location.replace("./hunter.html");
+    const state = town.read();
+    if (isUntried(state)) start();
     // Another device walked through the portal since this page last saw the town.
     else if (mapOf() !== world.map) location.reload();
     else numbers.stay();
   });
-if (watching) {
-  $("menu").hidden = true;
-  $("hud").hidden = false;
-}
 /** Stop the picture, or let it run again. A slow computer cannot take a screenshot while it draws. */
 const hold = (still: boolean) => {
   cancelAnimationFrame(next);
@@ -1214,7 +1432,10 @@ const skip = (seconds: number) => {
   for (let i = 0; i < seconds * 60 && (!ended || tape.isReplay); i++) tape.advance(advance, true);
 };
 if (query.has("inside")) enter();
-else ahead.start(country);
+else if (!watching && !query.has("manual") && home.round.phase !== "hunt") {
+  den = nextDen(home.round.spared);
+  ahead.start(den);
+} else ahead.start(country);
 // Straight to the shore after the hunt, or into the dead body.
 if (query.has("body") || query.has("hollow")) goOut();
 if (query.has("hollow")) descend();
@@ -1227,6 +1448,7 @@ Object.assign(window, {
     hold,
     onward: () => $("play").click(),
     spoils,
+    sound,
     skip,
     draw: (ms: number) => frame(last + ms),
     get me() {
@@ -1240,4 +1462,8 @@ Object.assign(window, {
 tape.start(controls, look, advance, enter, descend, goOut, (s, fill) => {
   [spared, isFirstTrip, ended] = [s, fill, false];
 });
-next = requestAnimationFrame(frame);
+const game = { query, view, ahead, world, me, controls, sound, hall, hallView, visit: visitTown };
+load({ ...game, hasBegun: () => begun, isDown: mapIsDown }, () => {
+  if (!manual) last = performance.now();
+  next = requestAnimationFrame(frame);
+});

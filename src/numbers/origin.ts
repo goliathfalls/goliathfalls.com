@@ -14,6 +14,8 @@ export const TOOLS = [
   "picture",
   "replay",
   "company",
+  "opening",
+  "speed",
 ];
 /** Marks that other sites add to a link. */
 const MARKS = ["from", "fbclid", "gclid", "igshid", "si", "t", "s", "ref"];

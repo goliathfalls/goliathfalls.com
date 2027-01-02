@@ -82,7 +82,20 @@ export class Shapes {
     private readonly ready: ReadonlyMap<Name, Result> = new Map(),
   ) {}
 
+  /** Whether a worker is still making shapes. */
+  isComing = () => false;
+  /** The build waits for the worker. */
+  isWaiting = false;
+  /** Parts of the hall that stand, out of `parts`. */
+  stood = 0;
+  parts = 0;
+
   *of<N extends Name>(name: N): Steps<Result<N>> {
+    while (!this.ready.has(name) && this.isComing()) {
+      this.isWaiting = true;
+      yield;
+    }
+    this.isWaiting = false;
     const made = this.ready.get(name) as Result<N> | undefined;
     return made ?? (yield* forge(name, this.place));
   }

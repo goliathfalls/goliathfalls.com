@@ -30,9 +30,10 @@ export function portal() {
   const light = new PointLight("#5fdcff", 190, 40, 1.6);
   light.position.set(0, 5, 5);
   group.add(pool, light);
-  comesOn(light, 3);
-  /** `power` from 0 to 1: dark while it waits, bright once it is open. */
+  comesOn(light);
+  /** `power` from 0 to 1: nothing there, dark while it waits, bright once it is open. */
   const shine = (power: number, time: number) => {
+    pool.visible = power > 0;
     material.uniforms.time.value = time * power;
     material.uniforms.power.value = power;
     light.intensity = 190 * power;

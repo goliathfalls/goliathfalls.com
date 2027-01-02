@@ -42,7 +42,7 @@
     },
     "menu": {
       "calls": 151,
-      "triangles": 156593,
+      "triangles": 305229,
       "memory": 69
     },
     "town": {
@@ -73,12 +73,12 @@
     "enter-keelpicker": {
       "calls": 240,
       "triangles": 522398,
-      "memory": 203
+      "memory": 225
     },
     "enter-hushbill": {
       "calls": 227,
       "triangles": 530111,
-      "memory": 208
+      "memory": 229
     }
   },
   "growth": {

@@ -41,6 +41,7 @@ export function live(seed: number, perks: Perks, gear: Gear) {
     seed,
     size: world.fighters.length,
     friends: [],
+    isFirst: world.isFirst,
   });
   twin.world.supply(perks);
   twin.me.rig = rig(gear);

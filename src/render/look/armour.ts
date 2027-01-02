@@ -3,11 +3,11 @@ import { random } from "../../sim/boxes";
 import type { Plate } from "../../sim/giant";
 import { glow } from "../shapes";
 import { coastRadius, halo } from "./coast";
-import { tackle } from "./foundry";
+import { metal, tackle } from "./foundry";
 import { type Point, Sculpt, tau } from "./sculpt";
 
-const brass = "#ffd07a",
-  edge = "#ffe3a2",
+const brass = metal("#ffd07a", "#5f5240"),
+  edge = metal("#ffe3a2", "#75664f"),
   bronze = "#88643d",
   patina = "#ffffff";
 const ember = new MeshBasicMaterial({ vertexColors: true, side: DoubleSide, fog: false });

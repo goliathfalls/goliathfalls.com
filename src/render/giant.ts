@@ -100,13 +100,10 @@ export class GiantLook {
     this.wear?.rock(plate, at, from, weight);
   }
 
-  draw(dt: number, time: number) {
+  /** In the title the giant only stands there. */
+  draw(dt: number, time: number, isStill = false) {
     const g = this.g;
-    for (const [part, mesh] of this.parts) {
-      mesh.position.copy(part.pos);
-      mesh.quaternion.copy(part.quat);
-    }
-    for (const flex of this.wrists) flex();
+    if (!isStill) this.move(dt, time);
     this.town.draw(time);
     for (const stream of this.streams) stream.material.uniforms.time.value = time;
     this.head.flame.visible = g.mood !== "dead";
@@ -116,6 +113,15 @@ export class GiantLook {
         : g.mood === "asleep"
           ? 0.4
           : (g.mood === "blind" ? 0.12 : 0.78) + 0.09 * Math.sin(time * 3);
+  }
+
+  private move(dt: number, time: number) {
+    const g = this.g;
+    for (const [part, mesh] of this.parts) {
+      mesh.position.copy(part.pos);
+      mesh.quaternion.copy(part.quat);
+    }
+    for (const flex of this.wrists) flex();
     this.armour.draw(dt, time);
     this.warning?.draw(g, time);
     this.path?.draw(g, time);

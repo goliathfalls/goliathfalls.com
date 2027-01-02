@@ -711,7 +711,7 @@ test("each hint comes when its move fits, and goes once the move is known", () =
   const f = fight();
   const plate = f.on(0);
   const hint = (done: Lessons = {}) => fightGuide(f.g, f.me, plate, done);
-  expect(hint()).toContain("Three quick taps of left mouse, then leap and cut");
+  expect(hint()).toContain("Three quick taps of left mouse");
   expect(hint({ quick: 99 })).toBe("");
   expect(forThumbs(hint())).not.toMatch(/mouse|Space|Shift/);
   plate.seam = true;
@@ -720,12 +720,15 @@ test("each hint comes when its move fits, and goes once the move is known", () =
   plate.seam = false;
   wear(plate, CRACKS + 0.05);
   expect(hint()).toContain("Hold left mouse");
-  expect(hint({ heavy: 99 })).toContain("dive");
-  expect(hint({ heavy: 99, dive: 99 })).toBe("");
+  // The moves through the air wait until the plain cut is known.
+  expect(hint({ heavy: 99 })).toBe("");
+  expect(hint({ quick: 99, heavy: 99 })).toContain("dive");
+  expect(hint({ quick: 99, heavy: 99, dive: 99 })).toBe("");
   wear(plate, LOOSENS + 0.05);
   expect(hint()).toContain("wrench");
-  expect(hint({ wrench: 99 })).toContain("left mouse at once");
-  for (const done of [{}, { wrench: 99 }])
+  expect(hint({ wrench: 99 })).toBe("");
+  expect(hint({ quick: 99, wrench: 99 })).toContain("left mouse at once");
+  for (const done of [{}, { quick: 99, wrench: 99 }])
     expect(forThumbs(hint(done))).not.toMatch(/mouse|Space|Shift/);
   pullIn(f, plate, 30);
   f.me.state = "tether";
@@ -736,7 +739,8 @@ test("each hint comes when its move fits, and goes once the move is known", () =
   expect(fightGuide(f.g, f.me, null, {})).toContain("cut as you arrive");
   f.me.release();
   f.fly(f.me.pos.clone(), new Vector3());
-  expect(fightGuide(f.g, f.me, null, {})).toContain("sweep past");
+  expect(fightGuide(f.g, f.me, null, {})).toBe("");
+  expect(fightGuide(f.g, f.me, null, { quick: 99 })).toContain("sweep past");
   f.on(0);
   f.me.moves.missed();
   expect(hint()).toContain("strike back");

@@ -10,7 +10,6 @@ import {
 } from "three";
 import { random } from "../../sim/boxes";
 import { type Bud, HEART } from "../../sim/inside";
-import { goesOut } from "../prepare";
 import { glow } from "../shapes";
 import type { Made } from "../steps";
 import { weather } from "../storm";
@@ -70,8 +69,9 @@ function flower(
   petal: BufferGeometry,
   core: BufferGeometry,
 ) {
+  const place = new Group();
+  place.position.copy(bud.box.pos);
   const group = new Group();
-  group.position.copy(bud.box.pos);
   const piece = solid(petal, paint());
   const petals = Array.from({ length: 8 }, (_, i) => {
     const p = piece.clone();
@@ -83,23 +83,23 @@ function flower(
   });
   const lamp = solid(core, new MeshBasicMaterial({ vertexColors: true, fog: false }));
   const light = new PointLight("#ffc065", 0, 46, 1.6);
-  // Flowers stand far apart, so the camera is near one at most.
-  goesOut(light);
   const shine = halo(glow(), 9, "#ff922f");
   lamp.add(shine);
-  group.add(solid(stem, paint()), lamp, light);
-  scene.add(group);
+  group.add(solid(stem, paint()), lamp);
+  // The light stays when the flower hides, because another number of lights needs other shaders.
+  place.add(group, light);
+  scene.add(place);
   let open = 0;
   return (dt: number, time: number, eye: Vector3, hunter: Vector3) => {
     // During a zip the flower can pass between the lens and the hunter.
-    const d = eye.distanceTo(group.position);
+    const d = eye.distanceTo(place.position);
     group.visible =
-      d > 4 && !(bud.open && d + hunter.distanceTo(group.position) < eye.distanceTo(hunter) + 1.85);
+      d > 4 && !(bud.open && d + hunter.distanceTo(place.position) < eye.distanceTo(hunter) + 1.85);
     open += ((bud.open ? 1 : 0) - open) * (1 - Math.exp(-4 * dt));
     petals.forEach((p, i) => {
       p.rotation.x = -open * (1.24 + (i % 2) * 0.44) - 0.025 * Math.cos(time * 2 + i);
     });
-    light.intensity = open * 250;
+    light.intensity = group.visible ? open * 250 : 0;
     lamp.visible = bud.open;
     lamp.scale.setScalar(0.9 + Math.sin(time * 4) * 0.1);
   };

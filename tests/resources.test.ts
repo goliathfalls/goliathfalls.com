@@ -23,7 +23,7 @@ import {
 } from "../src/sim/town";
 import { T } from "../src/sim/tuning";
 import { bulkText, goodsText } from "../src/town/goods";
-import { INTROS, LINES } from "../src/words";
+import { INTROS } from "../src/words";
 
 const small = SOURCES.filter(isSmall);
 
@@ -40,7 +40,7 @@ test("every land has a giant in the list, and every id is there once", () => {
 });
 
 test("nothing speaks of a small monster yet", () => {
-  const said = JSON.stringify([LINES, INTROS]).toLowerCase();
+  const said = JSON.stringify(INTROS).toLowerCase();
   for (const { id } of small) expect(said).not.toContain(id);
 });
 

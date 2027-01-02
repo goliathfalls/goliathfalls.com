@@ -2,6 +2,7 @@ import { Vector3 } from "three";
 import type { Box } from "./boxes";
 import type { Fighter } from "./fighter";
 import type { GiantEvent, Mood, Plate } from "./giant";
+import type { Stage } from "./stages";
 import { T } from "./tuning";
 
 /** Everything the rules of a hunt ask of a giant. Each map has its own, built differently. */
@@ -37,6 +38,8 @@ export abstract class Colossus {
   readonly heard = { at: new Vector3(), loud: 0, who: -1, call: false };
 
   abstract setMood(mood: Mood): void;
+  /** A person or the company brought a plate to this state. */
+  wounded(_to: Stage) {}
   abstract step(dt: number): void;
   /** True between two of its movements, when it may attack. */
   abstract get canAct(): boolean;

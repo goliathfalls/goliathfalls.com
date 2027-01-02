@@ -151,6 +151,6 @@ export function mouth() {
   const fire = halo(glow(), 13, "#ff9a2e");
   fire.position.y = 1;
   group.add(s.mesh(paint()), fire);
-  comesOn(group, 2);
+  comesOn(group);
   return { group, material };
 }

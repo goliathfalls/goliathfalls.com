@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { Vector3 } from "three";
 import { ChaseCamera, near, type Solid } from "../src/render/camera";
 import { createBot } from "../src/sim/bot";
@@ -172,6 +172,78 @@ test("the hand on the camera turns the view in the same step", () => {
   f.play(T.step);
   const after = f.chase.lens.getWorldDirection(new Vector3());
   expect(before.angleTo(after)).toBeCloseTo(0.5, 2);
+});
+
+test("while the hand turns the view nothing else does, and the hunter stays in the picture", () => {
+  const wall = stone(0, 30, 14, 30, 30, 5);
+  const f = stage(wall, stone(9, 30, 4, 2, 30, 6));
+  f.chase.idle = 0;
+  f.me.state = "swing";
+  f.chase.tether = f.me.pos.clone().add(new Vector3(30, 25, -10));
+  const view = new Vector3();
+  let off = 0,
+    lost = 0;
+  const up = new Vector3(0, 1, 0);
+  f.play(3, () => {
+    f.look.applyAxisAngle(up, 1.5 * T.step);
+    f.me.vel.set(0, 0, 20);
+    if (f.me.pos.z > 4) f.me.pos.z = 4;
+  });
+  // The lens faces where the hand looks, in every step of another turn.
+  for (let i = 0; i < 120; i++) {
+    f.look.applyAxisAngle(up, -2 * T.step);
+    f.play(T.step);
+    off = Math.max(off, f.chase.lens.getWorldDirection(view).angleTo(f.look));
+    lost = f.seen.lost;
+  }
+  expect(off).toBeLessThan(0.01);
+  expect(lost).toBe(0);
+});
+
+test("without the hand the view turns by itself at most 60 degrees a second", () => {
+  const f = stage();
+  f.me.state = "swing";
+  f.chase.idle = 9;
+  f.play(0.5);
+  f.seen.turn = 0;
+  for (const x of [30, -30, 30]) {
+    f.chase.tether = f.me.pos.clone().add(new Vector3(x, 25, -10));
+    f.play(0.8);
+  }
+  expect(f.seen.turn).toBeGreaterThan(0);
+  expect(f.seen.turn).toBeLessThan((Math.PI / 3) * T.step + 1e-4);
+});
+
+test("an opponent behind the hunter is no wall for the lens in the halls", () => {
+  const at = (opponent: boolean) => {
+    const world: Solid = {
+      touching: () => null,
+      aimAt: () =>
+        opponent ? ({ distance: 2, point: new Vector3() } as ReturnType<World["aimAt"]>) : null,
+    };
+    const me = new World(1, 0, 1).join()!;
+    const chase = new ChaseCamera();
+    for (let i = 0; i < 120; i++) chase.follow(world, me, new Vector3(0, 0, -1), T.step);
+    return chase.lens.position;
+  };
+  expect(at(true).distanceTo(at(false))).toBeLessThan(1e-6);
+});
+
+test("of several blows at once only the strongest shakes the lens", () => {
+  const random = spyOn(Math, "random").mockReturnValue(1);
+  const shaken = (...blows: number[]) => {
+    const f = stage();
+    f.play(1);
+    const still = f.chase.lens.position.clone();
+    for (const blow of blows) f.chase.bump(blow);
+    f.play(T.step);
+    return f.chase.lens.position.distanceTo(still);
+  };
+  const one = shaken(0.6),
+    many = shaken(0.3, 0.6, 0.5, 0.6);
+  random.mockRestore();
+  expect(one).toBeGreaterThan(0.05);
+  expect(many).toBeCloseTo(one, 6);
 });
 
 test("letting go of a hook and throwing another at once turns the view without a cut", () => {

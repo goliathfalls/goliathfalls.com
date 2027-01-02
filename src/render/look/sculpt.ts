@@ -160,6 +160,28 @@ export class Sculpt {
 }
 
 let painted: MeshStandardMaterial | undefined;
+let scattered: MeshStandardMaterial | undefined;
+
+/**
+ * The same material for an instanced mesh. Three.js looks for the shader of a material anew each
+ * time it goes from a single mesh to an instanced one and back, in every picture. So the two never
+ * share one. The shaders stay the same, so none has to be built for this.
+ */
+export function forMany<M extends Material>(material: M): M {
+  let many = manys.get(material) as M | undefined;
+  if (!many) {
+    many = material.clone();
+    many.onBeforeCompile = material.onBeforeCompile;
+    manys.set(material, many);
+  }
+  return many;
+}
+const manys = new WeakMap<Material, Material>();
+/** The paint for instanced meshes that are coloured one by one. */
+export function paintMany() {
+  scattered ??= paint().clone();
+  return scattered;
+}
 
 /** Layer torn, dry strokes at three scales. The same small tile follows the grain of each mesh. */
 export function paint() {

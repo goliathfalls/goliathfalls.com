@@ -44,6 +44,8 @@ interface Answer {
  */
 export interface TownStore {
   readonly online: boolean;
+  /** True when this browser knew no town as the page opened. Then nobody has to wait for an answer. */
+  readonly isNew: boolean;
   /** Settles once the first answer is in, or once it is clear that none will come. */
   readonly ready: Promise<unknown>;
   /** The town as it is this second. */
@@ -75,6 +77,7 @@ const KEY = "town-key";
 /** The town lives in this browser. Nothing leaves the computer. */
 class LocalTown implements TownStore {
   readonly online = false;
+  readonly isNew = !load(TOWN);
   readonly ready = Promise.resolve();
   /** Always reads the save, because the town page and the hunt may be open side by side. */
   read() {
@@ -132,6 +135,7 @@ const wait = (town: Town) => (town.round.phase === "hunt" ? 15_000 : 4_000);
 /** The town lives on a server. The browser keeps the last answer and lets time pass in it. */
 class OnlineTown implements TownStore {
   readonly online = true;
+  readonly isNew: boolean;
   readonly ready: Promise<unknown>;
   private town: Town;
   private key: string;
@@ -157,6 +161,7 @@ class OnlineTown implements TownStore {
       history.replaceState(null, "", location.pathname + location.search);
     }
     this.key = load(KEY) ?? "";
+    this.isNew = !this.key;
     this.town = readTown(load(TOWN)) ?? newTown(Date.now());
     this.ready = this.ask("town");
     this.askLater();

@@ -194,6 +194,24 @@ export const T = {
     patienceOnBody: 4.5,
     blind: 6,
   },
+  /**
+   * A village's very first hunt, against Breakpalm. Newcomers lose to the clock and not to the
+   * blows: they cut a little of everything, and get stuck on cracked and loose armour. Measured with
+   * `tests/first-hunt.ts`.
+   */
+  first: {
+    /** The last stretch begins this far from the town, in metres: it roars, and keeps this share of its pace. */
+    near: 110,
+    late: 0.8,
+    /** It stands this many seconds when a plate cracks, comes loose and falls off. */
+    stands: { whole: 0, cracked: 1, loose: 1, gone: 2 },
+    /** It goes down once its legs have lost as much armour as this many plates hold, wherever. */
+    knees: 2,
+    /** It puts up with whoever clings to it this many seconds. */
+    patience: 3.5,
+    /** A heavy blow cuts this many times as deep, so that trying something else pays at once. */
+    heavy: { whole: 1, cracked: 1.5, loose: 3 },
+  },
   /** The second giant. It wears a wheel. */
   keelpicker: {
     radius: 45,

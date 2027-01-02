@@ -27,12 +27,15 @@ export class KeelpickerLook {
   private readonly neck;
   private readonly tips: Object3D[] = [];
   private readonly red = shield(false);
-  private timber?: Cover;
+  /** Wooden plates that take the place of lost ones. */
+  private readonly spares: Cover[] = [];
 
   constructor(
     private readonly scene: Scene,
     private readonly g: Keelpicker,
     private readonly onLand: (at: Vector3, size: number) => void,
+    /** False for a giant that only comes to help in another hunt. */
+    isFought = false,
   ) {
     const shell = this.skin;
     this.parts.push([g.head, this.face.group], [g.torso, mantle(shell)]);
@@ -63,20 +66,33 @@ export class KeelpickerLook {
     this.neck = s.mesh(shell);
     for (const [, part] of this.parts) scene.add(part);
     scene.add(this.town.group, this.drum.group, this.neck);
-    for (const p of g.plates) this.mount(p, p === g.chest ? shield(false, true) : this.red);
+    for (const p of g.plates)
+      this.mount(p, this.copy(p === g.chest ? shield(false, true) : this.red));
+    // Each pier it eats gives at most one plate. Made now, so that nothing is built in the middle
+    // of the fight. A friend never mends.
+    if (!isFought) return;
+    const timber = shield(true);
+    for (let i = 0; i < g.piers.length; i++) {
+      const piece = this.copy(timber);
+      piece.visible = false;
+      this.spares.push(piece);
+      scene.add(piece);
+    }
   }
-  private mount(p: Plate, model: Cover) {
+  private copy(model: Cover) {
     const piece = model.clone();
     piece.material = model.material.clone();
     // Until it is torn it looks the same as the others made from this one.
     piece.material.userData.like = model.material.uuid;
+    return piece;
+  }
+  private mount(p: Plate, piece: Cover) {
     this.plates.set(p, piece);
     this.scene.add(piece);
   }
   mend(p: Plate) {
     if (this.plates.has(p)) return;
-    this.timber ??= shield(true);
-    this.mount(p, this.timber);
+    this.mount(p, this.spares.pop() ?? this.copy(shield(true)));
   }
   rip(p: Plate) {
     const piece = this.plates.get(p);

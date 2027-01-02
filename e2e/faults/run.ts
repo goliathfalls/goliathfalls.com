@@ -28,7 +28,14 @@ export function play(
 ): Played {
   return seeded(seed, () => {
     const commit = more.commit || "dev";
-    const { world, me } = new Bare({ commit, map, seed, size: T.company.size, friends: [] });
+    const { world, me } = new Bare({
+      commit,
+      map,
+      seed,
+      size: T.company.size,
+      friends: [],
+      isFirst: false,
+    });
     const fps = more.fps ?? 60;
     const rec = new Recorder(world, seed, commit);
     rec.frame = { ...FRAME };

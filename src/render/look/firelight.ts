@@ -14,7 +14,14 @@ import type { Fighter } from "../../sim/fighter";
 import { Giant, type Plate } from "../../sim/giant";
 import { Hushbill } from "../../sim/hushbill";
 import type { World } from "../../sim/world";
-import { comesOn } from "../prepare";
+
+/** A fire on the shore: where its light stands, and the middle, radius and strength of its glow. */
+export interface Hearth {
+  readonly at: Vector3;
+  readonly heart: Vector3;
+  size: number;
+  power: number;
+}
 
 /** Keep one unshadowed source on the active seam. During the tear it
  * travels out of the wound, lighting the hunter as well as the stone.
@@ -27,6 +34,8 @@ export class Firelight {
   private readonly mesh;
   private readonly centres;
   private readonly levels;
+  /** A fire on the shore. While the hunter is near it and no seam glows, the light stands there. */
+  hearth: Hearth | null = null;
   private age = Infinity;
   private torn?: Plate;
   private count = 0;
@@ -71,9 +80,13 @@ export class Firelight {
         }`,
       }),
     );
-    this.mesh.frustumCulled = this.mesh.visible = this.light.visible = false;
-    comesOn(this.light, 1, true);
+    this.mesh.frustumCulled = this.mesh.visible = false;
     scene.add(this.mesh, this.light);
+  }
+
+  /** Without detail nothing but the glow is drawn. */
+  set detail(on: boolean) {
+    this.light.visible = on;
   }
 
   rip(plate: Plate) {
@@ -88,7 +101,6 @@ export class Firelight {
 
   draw(me: Fighter, lamp: Vector3, dt: number, detail: boolean) {
     this.count = 0;
-    this.light.visible = detail;
     this.age += dt;
     const g = this.world.giant;
     const p = this.source;
@@ -107,6 +119,11 @@ export class Firelight {
         p.set(0, g instanceof Hushbill ? head.half.y + 4 : 0, head.half.z * 1.11 + 5);
         head.toWorld(p, this.light.position);
         this.light.intensity = g instanceof Giant ? 71 : 112;
+        const near = this.hearth ? 1 - this.hearth.at.distanceTo(me.pos) / 62 : 0;
+        if (this.hearth && near > 0) {
+          this.light.position.copy(this.hearth.at);
+          this.light.intensity = 70 * Math.min(1, near * 2.5);
+        }
       }
       for (const plate of g.plates) {
         const pull = plate.broken ? 0.34 : Math.min(1, plate.tear / plate.toughness);
@@ -128,6 +145,7 @@ export class Firelight {
     }
     const l = this.light;
     this.fire.set(l.position.x, l.position.y, l.position.z, l.intensity / 169);
+    if (this.hearth) this.glow(this.hearth.heart, this.hearth.size, this.hearth.power);
     this.glow(lamp, 0.59, detail ? 0.56 : 0.18);
     this.mesh.geometry.instanceCount = this.count;
     this.mesh.visible = true;

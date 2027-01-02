@@ -5,7 +5,6 @@ import {
   DoubleSide,
   type InstancedBufferGeometry,
   type InstancedMesh,
-  type Light,
   type Material,
   Object3D,
   type Scene,
@@ -28,23 +27,20 @@ interface View {
   target: WebGLRenderTarget | null;
 }
 
-/** With a `turn` a light comes on at that moment and stays. Without one it goes out briefly. */
-const switches = new WeakMap<Object3D, { turn?: number; fullOnly?: boolean }>();
+/** Lights that stay hidden until a later part of the game. */
+const later = new WeakSet<Object3D>();
 const mirrors = new WeakMap<Object3D, View>();
 
 /**
- * Three.js builds other shaders for each number of lights. Say when the lights in `holder` come
- * on, so that those shaders are built ahead. Lights of turn 1 come first, then turn 2 joins them.
- * With `fullOnly` they never shine in the light picture.
+ * Three.js builds every lit shader again for each number of lights, and a driver that sees them for
+ * the first time takes seconds. So a light that goes out keeps its place, with no strength. Only
+ * those of a later part of the game may hide until it begins. Name them here, and the shaders for
+ * that part are built ahead. All of them have to come on together.
  */
-export function comesOn(holder: Object3D, turn: number, fullOnly = false) {
+export function comesOn(holder: Object3D) {
   holder.traverse((o) => {
-    if ((o as Drawn).isLight) switches.set(o, { turn, fullOnly });
+    if ((o as Drawn).isLight) later.add(o);
   });
-}
-/** A light that goes out for a moment. Only one such light is out at a time. */
-export function goesOut(light: Light) {
-  switches.set(light, {});
 }
 /** Water that draws the scene a second time, through a camera of its own. */
 export function reflects(water: Object3D, camera: Camera, target: WebGLRenderTarget) {
@@ -55,7 +51,7 @@ export function reflects(water: Object3D, camera: Camera, target: WebGLRenderTar
  * Whether Three.js looks for another shader when the number of lights changes. Others keep the
  * first one they got. Should one be missed here, the draw below still builds it.
  */
-function followsLights(m: Material) {
+export function followsLights(m: Material) {
   const kind = m as Material & { isMeshStandardMaterial?: boolean; lights?: boolean };
   if (kind.isMeshStandardMaterial || kind.lights) return true;
   return m.transparent && m.side === DoubleSide && !m.forceSinglePass;
@@ -66,42 +62,15 @@ function isShown(o: Object3D | null): boolean {
   return true;
 }
 
-/** Every set of lights that can shine in this scene. The one that shines now comes last. */
-function lightSets(scene: Scene, full: boolean) {
+/** The sets of lights that can shine in this scene from now on. The present one comes last. */
+function lightSets(scene: Scene) {
   const lights: Object3D[] = [];
   scene.traverse((o) => {
     if ((o as Drawn).isLight) lights.push(o);
   });
   const now = new Set(lights.filter(isShown));
-  const turns = new Set([0]);
-  let brief: Object3D | undefined;
-  for (const light of lights) {
-    const how = switches.get(light);
-    if (!how) continue;
-    if (how.turn === undefined) brief ??= light;
-    else if (full || !how.fullOnly) turns.add(how.turn);
-  }
-  // Only the number of lights of each kind counts, in the picture and in the reflection.
-  const key = (set: Set<Object3D>) =>
-    [...set]
-      .map((l) => `${l.type} ${l.castShadow} ${l.parent === scene || l.layers.isEnabled(1)}`)
-      .sort()
-      .join();
-  const sets = new Map<string, Set<Object3D>>();
-  for (const turn of turns)
-    for (const out of brief ? [undefined, brief] : [undefined]) {
-      const set = new Set<Object3D>();
-      for (const light of lights) {
-        const how = switches.get(light);
-        let on = now.has(light);
-        if (how)
-          on = how.turn === undefined ? light !== out : how.turn <= turn && (full || !how.fullOnly);
-        if (on) set.add(light);
-      }
-      sets.set(key(set), set);
-    }
-  sets.delete(key(now));
-  return { lights, sets: [...sets.values(), now] };
+  const then = new Set(lights.filter((l) => now.has(l) || later.has(l)));
+  return { lights, sets: then.size > now.size ? [then, now] : [now] };
 }
 
 function* pieces<T>(list: T[], size: number) {
@@ -138,9 +107,9 @@ function* built(renderer: WebGLRenderer): Generator<"work" | "wait", void> {
 }
 
 /** Draws everything in a scene once, all in one go. See `drawInPieces`. */
-export function drawAll(renderer: WebGLRenderer, scene: Scene, camera: Camera, full: boolean) {
+export function drawAll(renderer: WebGLRenderer, scene: Scene, camera: Camera) {
   const target = renderer.getRenderTarget();
-  for (const _ of drawInPieces(renderer, scene, camera, target, full, Number.POSITIVE_INFINITY));
+  for (const _ of drawInPieces(renderer, scene, camera, target, Number.POSITIVE_INFINITY));
 }
 
 /**
@@ -156,10 +125,9 @@ export function* drawInPieces(
   scene: Scene,
   camera: Camera,
   target: WebGLRenderTarget | null,
-  full: boolean,
   size: number,
 ): Generator<"work" | "wait", void> {
-  const { lights, sets } = lightSets(scene, full);
+  const { lights, sets } = lightSets(scene);
   const shine = (set: Set<Object3D>) => {
     for (const light of lights) light.visible = set.has(light);
   };
@@ -224,19 +192,23 @@ export function* drawInPieces(
     // The water only reflects while the sun casts shadows, and lends its lights to the mirror.
     const live = lights.some((l) => l.parent === scene && l.castShadow);
     if (!live) views.length = 1;
-    else if (views.length > 1) for (const l of lights) if (l.parent === scene) l.layers.enable(1);
+    else if (views.length > 1) for (const l of lights) l.layers.enable(1);
     // Asked for all at once, the driver builds the shaders side by side.
-    // A material that does not follow the lights keeps the shader of its first draw. That may be the
-    // one in the mirror, which sees fewer lights, so each view asks for its own.
+    // A material that does not follow the lights keeps the shader of its first draw.
     const asked = views.map(() => new Set<Material>());
-    for (const set of sets) {
+    const plan = plans.get(scene);
+    const opened = { renderer, scene, camera, target, views };
+    const order = plan ? orderOf(sets) : { now: sets, later: [] };
+    for (const set of [...order.now, ...order.later]) {
+      if (plan && set === order.later[0]) yield* plan.between(opened, false);
       for (const [k, view] of views.entries()) {
         const had = asked[k];
-        const seen = all.filter(
+        let seen = all.filter(
           (o) =>
             o.layers.test(view.camera.layers) &&
             (Array.isArray(o.material) || !had.has(o.material) || followsLights(o.material)),
         );
+        if (plan) seen = oneOfEach(seen);
         for (const some of pieces(seen, size)) {
           // `compile` would also take parts that no camera ever draws.
           const only = {
@@ -249,39 +221,151 @@ export function* drawInPieces(
           lend(renderer, view.target, () => {
             for (const m of renderer.compile(only, view.camera, scene)) had.add(m);
           });
+          counted(scene, () => {
+            const count = (n: number) => Math.max(1, Math.ceil(n / size));
+            let asks = 0;
+            for (const v of views) {
+              const each = oneOfEach(all.filter((o) => o.layers.test(v.camera.layers)));
+              const lit = each.filter((o) => [o.material].flat().some(followsLights));
+              asks += count(each.length) + (sets.length - 1) * count(lit.length);
+            }
+            return asks;
+          });
           yield "work";
         }
       }
+      if (plan?.shadows) {
+        shine(set);
+        yield* plan.shadows(opened);
+      }
     }
     // Without pieces there is no later moment to come back in.
-    if (size < all.length) yield* built(renderer);
+    if (plan) {
+      plan.asked.done = plan.asked.all;
+      yield* plan.between(opened, true);
+    } else if (size < all.length) yield* built(renderer);
     // A draw builds what it needs however small it is. Without a graphics card, whole pictures
     // would take seconds here.
-    for (const [i, set] of sets.entries()) {
+    const drawSome = (set: Set<Object3D>, some: Drawn[], wet = true) => {
+      // The reflection only draws together with its water.
+      const now = new Set(wet ? [...some, ...waters] : some);
+      for (const o of all) o.layers.mask = now.has(o) ? masks.get(o)! : 0;
+      shine(set);
+      lend(renderer, target, () => {
+        // Reading the error log of a shader takes 2 to 3 ms. In one go it is still read.
+        if (size < all.length) renderer.debug.checkShaderErrors = false;
+        const small = views.flatMap((view) => view.target ?? []);
+        const were = small.map((t) => t.viewport.clone());
+        for (const t of small) t.viewport.set(0, 0, 1, 1);
+        if (!target) renderer.setViewport(0, 0, 1, 1);
+        // Shadows come along each time: Three.js counts the lights for their shaders too.
+        try {
+          renderer.render(scene, camera);
+        } finally {
+          for (const [k, t] of small.entries()) t.viewport.copy(were[k]);
+        }
+      });
+    };
+    if (plan?.draw) {
+      yield* plan.draw({
+        ...opened,
+        all,
+        // In the order of the asking: an unlit material takes its shader at its first draw.
+        sets: [...order.now, ...order.later].map((set) => ({
+          shine: () => shine(set),
+          draw: (some, wet) => drawSome(set, some as Drawn[], wet),
+        })),
+      });
+      return;
+    }
+    for (const set of sets) {
       for (const some of pieces(all, size)) {
-        // The reflection only draws together with its water.
-        const now = new Set([...some, ...waters]);
-        for (const o of all) o.layers.mask = now.has(o) ? masks.get(o)! : 0;
-        shine(set);
-        lend(renderer, target, () => {
-          // Reading the error log of a shader takes 2 to 3 ms. In one go it is still read.
-          if (size < all.length) renderer.debug.checkShaderErrors = false;
-          const small = views.flatMap((view) => view.target ?? []);
-          const were = small.map((t) => t.viewport.clone());
-          for (const t of small) t.viewport.set(0, 0, 1, 1);
-          if (!target) renderer.setViewport(0, 0, 1, 1);
-          // Shadows do not depend on the number of lights.
-          if (i > 0) renderer.shadowMap.autoUpdate = false;
-          try {
-            renderer.render(scene, camera);
-          } finally {
-            for (const [k, t] of small.entries()) t.viewport.copy(were[k]);
-          }
-        });
+        drawSome(set, some);
         yield "work";
       }
     }
   } finally {
     for (let i = undo.length - 1; i >= 0; i--) undo[i]();
   }
+}
+
+/** How many pieces of some work are done, out of how many. */
+export interface Tally {
+  done: number;
+  all: number;
+}
+/** A scene in the middle of `drawInPieces`, after all its shaders were asked for. */
+export interface Opened {
+  renderer: WebGLRenderer;
+  scene: Scene;
+  camera: Camera;
+  target: WebGLRenderTarget | null;
+  /** The camera first, then each reflection. */
+  views: View[];
+}
+/** Lets whoever runs `drawInPieces` count its pieces and decide what happens before it draws. */
+export interface Plan {
+  asked: Tally;
+  drawn: Tally;
+  /**
+   * Runs once the shaders for now are asked for (`isAll` false), and again once those for after
+   * the fall are too. Without any of those it runs only the second time.
+   */
+  between(opened: Opened, isAll: boolean): Generator<"work" | "wait", void>;
+  /** Asks for the shaders of the shadow map under the lights that shine now. */
+  shadows?(opened: Opened): Generator<"work", void>;
+  /** Draws everything in place of the loop below. */
+  draw?(stage: Stage): Generator<"work" | "wait", void>;
+}
+export interface Stage extends Opened {
+  all: Object3D[];
+  /**
+   * The present set of lights first. `draw` draws these things into one pixel, and the water with
+   * them unless `wet` is false.
+   */
+  sets: { shine(): void; draw(some: Object3D[], wet?: boolean): void }[];
+}
+/** `lightSets` puts the present set last. The one before it holds what comes on after the fall. */
+function orderOf(sets: Set<Object3D>[]) {
+  return { now: sets.slice(-1), later: sets.slice(0, -1) };
+}
+export const isWater = (o: Object3D) => mirrors.has(o);
+const plans = new WeakMap<Scene, Plan>();
+/** The next `drawInPieces` of this scene follows `plan`. */
+export function planFor(scene: Scene, plan: Plan | null) {
+  if (plan) plans.set(scene, plan);
+  else plans.delete(scene);
+}
+function counted(scene: Scene, total: () => number) {
+  const plan = plans.get(scene);
+  if (!plan) return;
+  if (plan.asked.all === 0) plan.asked.all = total();
+  plan.asked.done++;
+}
+/** Many things share a material. Asking once for each kind of them is enough. */
+export function oneOfEach<D extends Drawn>(list: D[]) {
+  const known = new Map<Material, Set<string>>();
+  return list.filter((o) => {
+    if (Array.isArray(o.material)) return true;
+    const { attributes: a, morphAttributes } = o.geometry;
+    const kind = [
+      o.type,
+      // Crowds call themselves "Mesh" too.
+      !!o.isInstancedMesh,
+      !!o.isBatchedMesh,
+      !!(o as unknown as InstancedMesh).instanceColor,
+      !!a.normal,
+      !!a.uv,
+      a.color?.itemSize ?? 0,
+      morphAttributes.position?.length ?? 0,
+    ].join();
+    let kinds = known.get(o.material);
+    if (!kinds) {
+      kinds = new Set();
+      known.set(o.material, kinds);
+    }
+    if (kinds.has(kind)) return false;
+    kinds.add(kind);
+    return true;
+  });
 }

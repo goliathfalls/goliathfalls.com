@@ -72,7 +72,7 @@ const parts = PART_IDS.map((id) => {
 /** What this hunter carries, and what each part of the hook in hand costs to improve. */
 function drawGear() {
   const town = store.read();
-  $("gear").hidden = !town.hunter;
+  $("gear").hidden = !town.hunter && !town.hunts;
   for (const [i, { slot, title, about }] of weapons.entries()) {
     const weapon = town.gear.weapons[i];
     slot.className = weapon ? "" : "empty";
@@ -108,8 +108,13 @@ $("menu").addEventListener("input", () => {
   touched = true;
 });
 void store.ready.then(() => {
-  const { hunter } = store.read();
+  const { hunter, hunts } = store.read();
   drawGear();
+  if (!hunter && hunts > 0) {
+    write($("title"), "Your hunter");
+    write($("lead"), "Choose a name and a coat.");
+    go.textContent = "Save and go back";
+  }
   if (!hunter) return;
   document.body.className = "known";
   write($("title"), hunter.name);

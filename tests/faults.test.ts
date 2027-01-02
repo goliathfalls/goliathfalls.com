@@ -19,7 +19,7 @@ import { along, mark } from "../e2e/faults/replay";
 import { Bare, faultAt, Recorder, readReplay, replayBare } from "../src/replay";
 
 const begin = (map: number, seed: number) =>
-  new Bare({ commit: "dev", map, seed, size: 80, friends: [] });
+  new Bare({ commit: "dev", map, seed, size: 80, friends: [], isFirst: false });
 
 import { again, play, replayName, told } from "../e2e/faults/run";
 import { near, Solid } from "../e2e/faults/solid";

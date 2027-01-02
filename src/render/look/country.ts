@@ -142,6 +142,8 @@ export function* country(
   living: boolean,
   shapes: Made<typeof countryShapes>,
   tideAt?: () => number,
+  /** Told of each floor that stands. */
+  stood?: () => void,
 ) {
   const air = living ? dusk : drowned;
   const { material: water, pool } = tide(air, true);
@@ -231,6 +233,7 @@ export function* country(
     const own = sideOf(shapes.islands[i], f);
     ferns.push(own.ferns);
     scene.add(island(f, own, falling));
+    stood?.();
     if (!f.wet) continue;
     const wet = new Mesh(
       (f.round ? new CircleGeometry(f.hx, 96) : new PlaneGeometry(f.hx * 2, f.hz * 2)).rotateX(

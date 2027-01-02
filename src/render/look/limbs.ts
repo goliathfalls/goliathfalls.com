@@ -1,7 +1,7 @@
 import { InstancedMesh, type Material, type Mesh, Object3D, Vector3 } from "three";
 import { type Box, random } from "../../sim/boxes";
 import { smooth } from "../../sim/giant";
-import { type Point, Sculpt, tau } from "./sculpt";
+import { forMany, type Point, Sculpt, tau } from "./sculpt";
 
 const ivory = "#fff3dd",
   ash = "#b5b5af",
@@ -102,7 +102,7 @@ export function palm(h: Vector3, material: Material, side: number) {
     rand = random(side > 0 ? 731 : 51);
   const colonies = 20,
     end = new Vector3();
-  const shells = new InstancedMesh(shell, material, 3 * colonies);
+  const shells = new InstancedMesh(shell, forMany(material), 3 * colonies);
   const o = new Object3D();
   let count = 0;
   // Distances along the hand and radii at each cut. The end follows a quarter

@@ -1,39 +1,41 @@
 import { expect, test } from "bun:test";
 import { Hushbill } from "../src/sim/hushbill";
 import { LANDS } from "../src/sim/round";
-import { forThumbs, INTROS, LINES, lineFor, TALK } from "../src/words";
+import { forThumbs, INTROS, pressTo, sayFor, TALK } from "../src/words";
 
-const all = (land: number, isPhone: boolean) =>
-  LINES.map((_, i) => lineFor(land, isPhone, i / LINES.length));
-
-test("every land has an introduction, and no line says what taking or sparing a heart brings", () => {
+test("every land has an introduction, and none says what taking or sparing a heart brings", () => {
   expect(INTROS).toHaveLength(LANDS.length);
-  for (const land of LANDS.keys()) {
-    expect(`${all(land, false).join()} ${INTROS[land]}`).not.toMatch(
-      /\b(spare|take the heart|ally)\b/i,
-    );
-  }
-  expect(lineFor(2, false, 0.9999)).toBeTruthy();
+  for (const intro of INTROS) expect(intro).not.toMatch(/\b(spare|take the heart|ally)\b/i);
 });
 
 test("a phone is never told to use a mouse", () => {
-  for (const land of [0, 1]) {
-    expect(all(land, false).join()).toContain("right mouse");
-    expect(all(land, true).join()).not.toContain("mouse");
-  }
   expect(forThumbs("Hold left mouse, right mouse, Space, Shift. W to move")).toBe(
-    "Hold Strike, Hook, Leap, Hold on. push the left side to move",
+    "Hold Strike, Hook, Leap, Hold on. Push the left side to move",
   );
 });
 
-test("before Breakpalm nobody is taught to haul or wait, and the other giants keep their lines", () => {
-  const first = `${all(0, false).join()} ${INTROS[0]}`;
-  expect(first).not.toMatch(/haul|wait|to tear|bait/i);
-  expect(first).toContain("heavy blow");
-  for (const land of [1, 2]) {
-    expect(all(land, false).join()).toContain("haul with left mouse");
-    expect(all(land, false).join()).not.toContain("heavy blow");
-  }
+test("a hint reads well on a button that is called Hold on", () => {
+  expect(forThumbs("Stand in the light and hold Shift")).toBe(
+    "Stand in the light and keep a thumb on Hold on",
+  );
+  expect(forThumbs("Move the mouse to look around")).toBe("Drag the right side to look around");
+});
+
+test("a controller hears the names of its own buttons, and the gold button too", () => {
+  const all = "Left mouse, right mouse, Space, Shift";
+  expect(sayFor("pad", all, "Xbox Wireless Controller (STANDARD GAMEPAD)")).toBe("X, RT, A, LT");
+  expect(sayFor("pad", all, "DualSense Wireless Controller")).toBe("Square, R2, Cross, L2");
+  expect(sayFor("pad", "W to move")).toBe("Left stick to move");
+  expect(sayFor("keys", all)).toBe(all);
+  expect((["keys", "thumbs", "pad"] as const).map((hands) => pressTo(hands, "hunt"))).toEqual([
+    "Click to hunt",
+    "Tap to hunt",
+    "Press A to hunt",
+  ]);
+});
+
+test("before Breakpalm nobody is taught to haul or wait", () => {
+  expect(INTROS[0]).not.toMatch(/haul|wait|to tear|bait/i);
 });
 
 test("Hushbill breathes as Nera counts it: whistle, gulps, hush, stab and steps in fifteen seconds", () => {

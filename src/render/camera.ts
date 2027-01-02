@@ -18,18 +18,6 @@ const turned = new Vector3();
 const goalFix = new Vector2();
 const aimAt = new Vector3();
 
-/** Carries a turn along with a movement `by` toward `to`. */
-function along(at: { x: number }, by: number, to: number) {
-  if (to && by * to > 0 && (to - at.x) * by > 0)
-    at.x += Math.sign(by) * Math.min(Math.abs(by), Math.abs(to - at.x));
-}
-
-/** Gives back what of a turn would push the hunter, who lies at `h`, out of the frame. */
-function yieldTo(at: { x: number }, h: number, m: number, cap: number) {
-  const kept = at.x > 0 ? Math.max(0, Math.min(at.x, h + m)) : Math.min(0, Math.max(at.x, h - m));
-  at.x += Math.max(-cap, Math.min(cap, kept - at.x));
-}
-
 /**
  * The least turn, from `x` and `y` on, of a view at heading `ly` and tilt `lp` that brings the
  * direction `v` inside a frame that reaches `rx` sideways and `ry` up and down, as angles. `ox` is
@@ -88,6 +76,8 @@ const WAYS = [
 const LOW = 0.6;
 /** The picture gets wider, up to this angle, before the hunter leaves it. */
 const WIDEST = 84;
+/** Looking up steeply from the ground, where the lens cannot go lower. */
+const WIDEST_LOW = 92;
 const deg = Math.PI / 180;
 /**
  * The middle 80% of the picture, in which the middle of the drawn hunter stays. The body swings
@@ -97,13 +87,53 @@ const deg = Math.PI / 180;
 const MIDDLE = 0.8;
 const WAIST = 0.8;
 const ROOM = 0.75;
-/** The fastest the view turns to keep that ball inside, in radians a second. */
-const SWIFT = 6;
+/** The fastest the view turns by itself, for the hunter and the hook together, in radians a second. */
+const SWIFT = 54 * deg;
+/** Seconds the hand has to rest before anything but the hand turns the view. */
+const REST = 0.6;
+/** The fastest the lens comes closer for that, in metres a second, and how close. */
+const PULL = 45;
+const CLOSEST = 1.2;
+/** The fastest it moves at all, as seen from the hunter. Further in one step is another place. */
+const FASTEST = 46;
+const ELSEWHERE = 25;
+/** Near the hunter it is slower: the most of its distance it covers in a second. */
+const EVEN = 9;
+/** The share of the picture that holds the hunter's waist when stone pushes the lens. */
+const HELD = 0.4;
+/** How deep in stone it may lie to be moved out of it, in metres, and how deep to be so at once. */
+const DEEP = 1;
+const SKIN = 0.3;
+/** The fastest the picture gets wider to hold the hunter, in degrees a second. */
+const WIDEN = 700;
+/** Metres from the waist at which the middle of the drawn hunter may lie, when they crouch or hang. */
+const LIMBS = 0.8;
+/** Metres from the waist at which it lies while they fly upright. */
+const BODY = 0.4;
+/** Seconds the lens waits for stone to pass. */
+const PATIENCE = 0.12;
+/** And the fastest it goes back out. */
+const AWAY = 20;
+/** The frame that holds the hunter is never made for a lens nearer than this. */
+const FITS_FROM = 1.2;
+/** With this much room behind the hunter the lens stays where it is. */
+const ROOMY = 5;
+/** Places in the picture the hunter may have, as shares of the frame that keeps them inside. */
+const GRID = [0, -0.35, 0.35, -0.7, 0.7, -1, 1];
+/** The fastest the lens moves aside for that, in metres a second. */
+const ASIDE = 26;
+/** How far, as an angle, the hunter moves over in the picture for a place with room. */
+const WORTH = 4;
+/** The most of the picture's height the hunter takes while it can still get wider. */
+const TALLEST = 0.37;
+/** And their share at which the picture counts as wide enough when the lens looks for room. */
+const SEARCH = 0.185;
 const hookAt = new Vector3();
 const framed = new Vector3();
 const upward = new Vector3();
 const base = new Vector3();
 const side = new Vector3();
+const framedAt = new Vector3();
 /**
  * The share of the picture in which hunter and hook both stay. The lens aims a little inside it,
  * because it follows with a delay.
@@ -115,12 +145,31 @@ const TOWARD = 0.5;
 /** Seconds in which it eases over, and back once the hook is let go. */
 const EASE = 0.14;
 const LET_GO = 0.6;
-/** The fastest it turns, in radians a second, so that no step of it looks like a cut. */
-const SWIFTEST = 2.4;
+
+/** How far up the frame reaches `x` to the side, where it reaches `y` in the middle. The picture is flat. */
+const corner = (x: number, y: number) => Math.atan(Math.tan(y) * Math.cos(x));
+
+/**
+ * How far the picture has to reach, a metre ahead, for the whole hunter, whose waist is `far` ahead
+ * and `off` from the middle.
+ */
+const reaches = (off: number, far: number) =>
+  Math.tan(
+    Math.min(1.4, Math.atan(off / far) + Math.asin(Math.min(0.9, LIMBS / Math.hypot(off, far)))),
+  ) / MIDDLE;
 
 /** The widest angle from the middle of the picture at which the ball around the hunter fits. */
 const roomy = (half: number, far: number) =>
   Math.max(0, Math.atan(half * MIDDLE) - Math.asin(Math.min(1, ROOM / far)));
+
+/** The way from the hunter to a lens that sees them `x` to the right of its view and `y` above. */
+const toward = (view: Vector3, x: number, y: number, out: Vector3) =>
+  out
+    .copy(view)
+    .addScaledVector(side, Math.tan(x))
+    .addScaledVector(upward, Math.tan(y) / Math.cos(x))
+    .normalize()
+    .negate();
 
 /** Eases `at` toward `to` without a jolt: it gathers speed and comes to rest. */
 function glide(
@@ -141,15 +190,10 @@ function glide(
 }
 
 /**
- * The direction that shows the fight best right now, or null when the player should decide alone.
- * Hanging from a plate: look straight into it, a little from the side, with open air behind you.
+ * Where the computer player looks while hanging from a plate: straight into it, a little from the
+ * side, with open air behind. Nothing turns the look of a person.
  */
-export function bestLook(me: Fighter, out: Vector3, clinging?: Vector3): Vector3 | null {
-  // Clinging to cut, the view only comes round when it has turned away from the face.
-  if (clinging && me.state === "climb" && me.on) {
-    faceNormal(me.on.face, me.on.box, v);
-    return clinging.dot(v) > -0.2 ? intoFace(me, out) : null;
-  }
+function besidePlate(me: Fighter, out: Vector3): Vector3 | null {
   const h = me.hook;
   if (me.state !== "tether" || !h?.hanging || !h.plate) return null;
   h.plate.outward(me.pos, out);
@@ -176,7 +220,7 @@ const STEEP = 15 * deg;
 export function watchLook(world: World, me: Fighter, out: Vector3) {
   const last = w.copy(out).setY(0).normalize();
   const g = world.giant;
-  if (bestLook(me, out)) return out;
+  if (besidePlate(me, out)) return out;
   if (g.isDirect && world.outcome === "fighting") {
     const isRunning = Math.hypot(me.vel.x, me.vel.z) > 14;
     if (me.state === "climb" && me.on && !isRunning) {
@@ -217,6 +261,8 @@ export type Solid = Pick<World, "aimAt" | "touching"> & {
   giant?: { plates: Plate[]; parts?: Box[]; isDirect?: boolean };
   friends?: readonly { parts: readonly Box[] }[];
   outcome?: string;
+  /** The ground of the halls inside. */
+  floorAt?(x: number, z: number, y: number): number;
 };
 
 /** The stone or the armour that is closer than `air` to this point. */
@@ -294,19 +340,18 @@ export class ChaseCamera {
 
   /**
    * Turns the lens toward the hook when it would leave the middle of the picture, never so far
-   * that the hunter does. While the player turns the view it gives way. For the hunter it gives way
-   * as fast as the view may turn for them: `most` is what is left of that in this step.
+   * that the hunter does. While the player turns the view it stays as it is.
    */
-  private frame(me: Fighter, look: Vector3, dt: number, most: Vector2) {
+  private frame(me: Fighter, look: Vector3, dt: number) {
     const { lens, lean } = this;
     let at = this.tether;
     if (at === undefined)
       at = me.hook && me.state !== "climb" ? me.hook.box.toWorld(me.hook.local, hookAt) : null;
-    const isFree = this.idle > 0.6;
+    const isFree = this.idle > REST;
     const holds = !!at && isFree && me.state !== "climb" && me.state !== "ground";
     let x = 0,
       y = 0;
-    if (holds || Math.abs(lean.x.x) + Math.abs(lean.y.x) > 1e-4) {
+    if (isFree && (holds || Math.abs(lean.x.x) + Math.abs(lean.y.x) > 1e-4)) {
       base.subVectors(this.ahead(look, base), lens.position).normalize();
       side.crossVectors(base, UP).normalize();
       upward.crossVectors(side, base);
@@ -335,13 +380,9 @@ export class ChaseCamera {
         x = x > 0 ? Math.max(0, Math.min(x, hx + sx)) : Math.min(0, Math.max(x, hx - sx));
         y = y > 0 ? Math.max(0, Math.min(y, hy + sy)) : Math.min(0, Math.max(y, hy - sy));
       }
-      // On the way back too the hunter keeps their place in the picture.
-      const isOut = Math.abs(hx - lean.x.x) > mx || Math.abs(hy - lean.y.x) > my;
-      const time = !isFree || holds || isOut ? EASE : LET_GO;
-      glide(lean.x, x, time, dt, SWIFTEST);
-      glide(lean.y, y, time, dt, SWIFTEST);
-      yieldTo(lean.x, hx, mx, most.x);
-      yieldTo(lean.y, hy, my, most.y);
+      const time = holds ? EASE : LET_GO;
+      glide(lean.x, x, time, dt, SWIFT);
+      glide(lean.y, y, time, dt, SWIFT);
     }
     if (Math.abs(lean.x.x) + Math.abs(lean.y.x) < 1e-4) return look;
     framed.copy(look).applyAxisAngle(UP, -lean.x.x);
@@ -355,11 +396,24 @@ export class ChaseCamera {
   private readonly boom = new Boom();
   /** How far the view is turned away from the look to keep the hunter in the picture. */
   private readonly fix = { x: { x: 0, v: 0 }, y: { x: 0, v: 0 } };
-  private readonly held = new Vector2();
-  /** How far the view may still turn for the hunter in this step: sideways, and up or down. */
-  private readonly rest = new Vector2();
-  /** Heading and tilt of the look in the last step. */
-  private readonly faced = new Vector2();
+
+  /** Up or down tilt of the look a step ago. */
+  private tilt = 0;
+  /** Where the hunter stands in the picture, as angles, while the lens moves for them. */
+  private readonly spare = new Vector2();
+  private isSpare = false;
+  /** Height of the middle of the drawn hunter over their feet. */
+  private waist = 1;
+  /** Seconds for which stone has been between the lens and the hunter. */
+  private cut = 0;
+  /** Where the lens stood a step ago, seen from the hunter: right, up and ahead. */
+  private readonly stood = new Vector3();
+  /** How far back stone lets the lens be, where it had to move for the hunter. */
+  private reach = 99;
+  /** How far from the hunter the lens was a step ago. */
+  private off = 0;
+  /** The angle of view that holds the hunter, in degrees. */
+  private fits = 0;
 
   private ride(world: Solid, me: Fighter, look: Vector3, dt: number) {
     const { lens, boom, fix } = this;
@@ -369,9 +423,11 @@ export class ChaseCamera {
       flies || me.state === "climb" ? Math.min(1, Math.max(0, me.vel.length() - 14) / 50) : 0;
     this.isDirect = !!world.giant?.isDirect;
     const fights = this.isDirect && world.outcome === "fighting";
-    const usual = me.dodge > 0 ? 68 : 62 + (this.isCalm ? 0 : rush * 14);
+    const calm = me.dodge > 0 ? 68 : 62 + (this.isCalm ? 0 : rush * 14);
+    const usual = Math.max(this.fits, calm);
     // First of all, so that everything below reckons with the picture that is drawn.
-    lens.fov += (usual - lens.fov) * (1 - Math.exp(-7 * dt));
+    lens.fov +=
+      (usual - lens.fov) * (1 - Math.exp(-(usual > lens.fov && this.fits > 62 ? 25 : 7) * dt));
     lens.updateProjectionMatrix();
     const over = Math.asin(Math.min(1, look.y)) - 36 * deg;
     // The distance at which the hunter takes this share of the picture's height.
@@ -399,7 +455,12 @@ export class ChaseCamera {
     lens.position.copy(boom.lens);
 
     // Turn toward the hunter only as far as needed to keep them inside the frame.
-    body.copy(chest).setY(me.pos.y + WAIST);
+    // Flying, the drawn hunter hangs higher than while clinging to a wall.
+    // Landing from a dive they curl up low at once.
+    const curls = me.state === "climb" && me.moves.act?.move === "dive";
+    const middle = curls ? 0.4 : me.state === "climb" ? 0.75 : 1;
+    this.waist += (middle - this.waist) * (1 - Math.exp((curls ? -40 : -10) * dt));
+    body.copy(chest).setY(me.pos.y + this.waist);
     v.subVectors(body, lens.position);
     const away = v.length();
     v.divideScalar(away);
@@ -409,41 +470,36 @@ export class ChaseCamera {
     const raw = Math.atan2(v.x, v.z) - ly;
     // Unwrapped around where the view is, so that it never flips from one side to the other.
     const ox = fix.x.x + Math.atan2(Math.sin(raw - fix.x.x), Math.cos(raw - fix.x.x));
-    const oy = Math.asin(Math.max(-1, Math.min(1, v.y))) - lp;
     const rx = roomy(tall * lens.aspect, away),
       ry = roomy(tall, away);
     const sx = Math.min(Math.atan(tall * lens.aspect * most), rx * LEAD),
       sy = Math.min(Math.atan(tall * most), ry * LEAD);
     within(v, ly, lp, ox, sx, sy, goalFix);
-    // What the arm moved by itself, the view moves along with while it holds the hunter.
-    const mx = Math.atan2(Math.sin(ox - this.held.x), Math.cos(ox - this.held.x)),
-      my = oy - this.held.y;
-    // No faster than this does all of it together turn the view. Undoing what the look has just
-    // turned by itself does not turn the view, so that comes on top. Looking steeply up or down,
-    // a turn of the heading moves the view by less.
-    const { faced } = this;
-    const spun = Math.abs(Math.atan2(Math.sin(ly - faced.x), Math.cos(ly - faced.x)));
-    const mostX = (SWIFT * dt) / Math.max(0.2, Math.cos(lp + fix.y.x)) + spun,
-      mostY = SWIFT * dt + Math.abs(lp - faced.y);
-    faced.set(ly, lp);
-    const fromX = fix.x.x,
-      fromY = fix.y.x;
-    if ((this.idle > 0.6 || this.isSwung) && Math.abs(mx) < 0.3 && Math.abs(my) < 0.3) {
-      along(fix.x, mx, goalFix.x);
-      along(fix.y, my, goalFix.y);
+    const { lean } = this;
+    const fixX = fix.x.x,
+      fixY = fix.y.x,
+      leanX = lean.x.x,
+      leanY = lean.y.x;
+    /** What of the turn only undoes what the hand did, so that the view stands still. */
+    let stood = 0;
+    // Only the hand turns the view while it moves and a moment after. Then this may, slowly.
+    if (this.idle > REST) {
+      glide(fix.x, goalFix.x, 0.3, dt, SWIFT);
+      glide(fix.y, goalFix.y, 0.3, dt, SWIFT);
+    } else fix.x.v = fix.y.v = lean.x.v = lean.y.v = 0;
+    // On the ground the lens can go no lower. So looking up, the view stops where the hunter would
+    // leave it below, and the crosshair goes on alone. It stands still for that, it does not turn.
+    const rose = lp - this.tilt;
+    this.tilt = lp;
+    if (Math.abs(rose) < 1) {
+      const off = goalFix.y - fixY;
+      const most = Math.max(0, off < 0 ? rose : -rose);
+      const free = off < 0 || this.idle > REST ? SWIFT * dt : 0;
+      if (off < 0 ? me.state === "ground" : fixY < 0) {
+        fix.y.x = fixY + Math.max(-most - free, Math.min(most + free, off));
+        stood = Math.sign(off) * Math.min(most, Math.abs(fix.y.x - fixY));
+      }
     }
-    this.held.set(ox, oy);
-    glide(fix.x, goalFix.x, 0.12, dt, SWIFT);
-    glide(fix.y, goalFix.y, 0.12, dt, SWIFT);
-    within(v, ly, lp, ox, rx, ry, goalFix, fix.x.x, fix.y.x);
-    fix.x.x = Math.max(fromX - mostX, Math.min(fromX + mostX, goalFix.x));
-    fix.y.x = Math.max(fromY - mostY, Math.min(fromY + mostY, goalFix.y));
-    const slow = SWIFTEST * dt;
-    this.rest.set(
-      Math.max(slow, mostX - Math.abs(fix.x.x - fromX)),
-      Math.max(slow, mostY - Math.abs(fix.y.x - fromY)),
-    );
-    if (Math.abs(fix.x.x) > Math.PI) fix.x.x -= Math.sign(fix.x.x) * Math.PI * 2;
     const isFixed = Math.abs(fix.x.x) + Math.abs(fix.y.x) > 1e-3;
     const ny = ly + fix.x.x,
       np = Math.max(-1.45, Math.min(1.45, lp + fix.y.x));
@@ -454,7 +510,21 @@ export class ChaseCamera {
     // Beside a wall the aim follows the view. Elsewhere the crosshair shows where the aim lies.
     this.ahead(this.isSwung ? look : asked, aimAt);
     right.copy(look).cross(UP).normalize();
-    const turnedTo = this.frame(me, look, dt, this.rest);
+    const turnedTo = this.frame(me, look, dt);
+    // Both together never turn faster than one of them may.
+    const all = Math.hypot(
+      fix.x.x - fixX + leanX - lean.x.x,
+      fix.y.x - fixY - stood + lean.y.x - leanY,
+    );
+    const share = Math.min(1, (SWIFT * dt) / (all || 1));
+    if (share < 1) {
+      lean.x.x = leanX + (lean.x.x - leanX) * share;
+      lean.y.x = leanY + (lean.y.x - leanY) * share;
+      fix.x.x = fixX + (fix.x.x - fixX) * share;
+      fix.y.x = fixY + stood + (fix.y.x - fixY - stood) * share;
+    }
+    if (Math.abs(fix.x.x) > Math.PI) fix.x.x -= Math.sign(fix.x.x) * Math.PI * 2;
+    this.hold(turnedTo, tall, Math.tan((calm * deg) / 2), me.state === "climb", dt);
     const isTurned = turnedTo !== look || (isFixed && !this.isSwung);
     this.shake = Math.max(0, this.shake - dt * 1.9);
     const s = this.shake * this.shake;
@@ -472,9 +542,173 @@ export class ChaseCamera {
     lens.rotateZ((Math.random() - 0.5) * s * 0.03);
   }
 
+  /**
+   * Moves the lens around the hunter when they would leave the frame, whose upper edge is `tall`
+   * from its middle, a metre ahead. The view does not turn for that.
+   */
+  private hold(view: Vector3, tall: number, calm: number, isHeld: boolean, dt: number) {
+    const { lens, boom } = this;
+    side.crossVectors(view, UP).normalize();
+    upward.crossVectors(side, view);
+    w.subVectors(body, lens.position);
+    const far = w.length();
+    const ahead = w.dot(view);
+    const ax = Math.atan2(w.dot(side), ahead),
+      ay = Math.atan2(w.dot(upward), Math.hypot(ahead, w.dot(side)));
+    // The picture is only as wide as the distance asks for. Did its present width count, the hunter
+    // would move further out in a wide one, and that would make it wider still.
+    const half = (at: number) => Math.min(tall, Math.max(calm, 0.9 / (SEARCH * at)));
+    // Whether they leave it is judged by where the arm has the lens. Judged by a lens that came
+    // nearer, where the hunter takes more of the picture, it would never get away again.
+    const isOut =
+      Math.abs(ax) > roomy(half(far) * lens.aspect, far) ||
+      Math.abs(ay) > corner(ax, roomy(half(far), far));
+    const near = Math.min(far, Math.max(FITS_FROM, this.reach));
+    const rx = roomy(half(near) * lens.aspect, near),
+      ry = roomy(half(near), near);
+    const x = Math.max(-rx, Math.min(rx, ax)),
+      high = corner(x, ry),
+      y = Math.max(-high, Math.min(high, ay));
+    const { spare } = this;
+    const isMoved = isOut || this.isSpare || (isHeld && boom.isTight(lens.position));
+    let free = far;
+    if (isMoved) {
+      // Where stone is in the way there, the hunter may stand elsewhere in the picture.
+      const enough = Math.min(far, ROOMY);
+      const px = this.isSpare ? spare.x : x,
+        py = this.isSpare ? spare.y : y;
+      let gx = x,
+        gy = y;
+      let mx = rx,
+        my = ry;
+      if (boom.room(body, toward(view, x, y, w), far) < enough) {
+        // Who clings to a wall stays, so the lens has the time to go where there is more room. In
+        // flight the hunter would be out of the picture on the way there.
+        const widest = isHeld ? enough : near;
+        let best = Number.NEGATIVE_INFINITY;
+        for (const i of GRID)
+          for (const k of GRID) {
+            const cx = i * roomy(half(widest) * lens.aspect, widest),
+              cy = k * corner(cx, roomy(half(widest), widest));
+            const room = Math.min(enough, boom.room(body, toward(view, cx, cy, w), far));
+            // Each place is judged by the lens that would stand there: near by, the hunter takes
+            // more of the picture and does not fit so far out.
+            const there = Math.min(widest, Math.max(FITS_FROM, room));
+            const nx = roomy(half(there) * lens.aspect, there),
+              ny = roomy(half(there), there);
+            if (Math.abs(cx) > nx + 0.01 || Math.abs(cy) > corner(cx, ny) + 0.01) continue;
+            const score =
+              (WORTH * room) / enough - Math.hypot(cx - x, cy - y) - Math.hypot(cx - px, cy - py);
+            if (score <= best) continue;
+            best = score;
+            gx = cx;
+            gy = cy;
+            mx = Math.max(rx, nx);
+            my = Math.max(ry, ny);
+          }
+      }
+      // It wanders there from where the hunter stood a step ago, and never leaves the frame.
+      const share = Math.min(1, (ASIDE * dt) / near / (Math.hypot(gx - px, gy - py) || 1));
+      spare.x = Math.max(-mx, Math.min(mx, px + (gx - px) * share));
+      const top = corner(spare.x, my);
+      spare.y = Math.max(-top, Math.min(top, py + (gy - py) * share));
+      this.isSpare = Math.hypot(spare.x - ax, spare.y - ay) > 0.01;
+      toward(view, spare.x, spare.y, w);
+      // Stone that is about to come in between counts already, so the lens is there before it.
+      free = Math.min(boom.room(body, w, far), boom.roomSoon(body, w, far));
+    } else {
+      w.normalize().negate();
+      if (this.reach < far) free = boom.room(body, w, far);
+    }
+    // Beside a wall, stone that only sweeps past between the two takes a moment. The lens waits out
+    // there, where the outline shows through, instead of diving through the stone and back.
+    const isCut = isHeld && free < Math.min(this.off, far) - 1;
+    this.cut = isCut ? this.cut + dt : 0;
+    if (isCut && this.cut < PATIENCE)
+      for (const k of [1, 0.85, 1.2, 0.7, 1.5, 2]) {
+        if (boom.isTight(spot.copy(body).addScaledVector(w, this.off * k))) continue;
+        free = this.off * k;
+        break;
+      }
+    // Looking up from the ground it comes close and low instead of losing the hunter below.
+    const deep = body.y - LOW;
+    if (isOut && w.y < 0 && -w.y * free > deep) free = deep / -w.y;
+    // The arm shortens at once where the ground cuts it off. The lens takes its time.
+    const last = Math.min(this.reach, isMoved ? Math.max(far, this.off) : far);
+    this.reach = Math.max(
+      CLOSEST,
+      last - Math.min(PULL, EVEN * last) * dt,
+      Math.min(free, last + Math.min(4 * last, AWAY) * dt + 0.01),
+    );
+    if (isMoved || this.reach < far) {
+      lens.position.copy(body).addScaledVector(w, this.reach);
+      if (lens.position.y < LOW) {
+        // Along the ground then, as far from the hunter as it would have been below it.
+        const flat = Math.hypot(w.x, w.z) || 1;
+        const out = Math.sqrt(Math.max(0, this.reach ** 2 - deep ** 2)) / flat;
+        lens.position.set(body.x + w.x * out, LOW, body.z + w.z * out);
+      }
+      boom.take(spot.copy(body).addScaledVector(w, far));
+    }
+    // Just inside stone the lens moves out of it, as long as that keeps the hunter in the frame.
+    boom.clear(spot.copy(lens.position), DEEP);
+    w.subVectors(body, spot);
+    const before = w.dot(view) * tall * HELD;
+    if (Math.abs(w.dot(side)) < before * lens.aspect && Math.abs(w.dot(upward)) < before)
+      lens.position.copy(spot);
+    // All of it together never moves the lens faster than this, seen from the hunter and along with
+    // the view. So whatever stone does, there is no cut.
+    const { stood } = this;
+    w.subVectors(lens.position, body);
+    framedAt.set(w.dot(side), w.dot(upward), w.dot(view));
+    const gone = framedAt.distanceTo(stood);
+    const most = Math.min(FASTEST, EVEN * this.off) * dt;
+    if (this.off && gone > most && gone < ELSEWHERE) {
+      framedAt.lerpVectors(stood, framedAt, most / gone);
+      // Only the edge of the widest picture goes before that.
+      const edge = Math.tan((WIDEST_LOW * deg) / 2) * MIDDLE * lens.aspect * -framedAt.z - BODY;
+      if (edge > 0) framedAt.x = Math.max(-edge, Math.min(edge, framedAt.x));
+      lens.position
+        .copy(body)
+        .addScaledVector(side, framedAt.x)
+        .addScaledVector(upward, framedAt.y)
+        .addScaledVector(view, framedAt.z);
+      lens.position.y = Math.max(LOW, lens.position.y);
+    }
+    // Where that limit leaves it in the skin of the stone, it takes the short way out of it, as long
+    // as the whole hunter stays in the frame.
+    boom.clear(spot.copy(lens.position), SKIN);
+    w.subVectors(body, spot);
+    const on = w.dot(view);
+    if (
+      on > 0.3 &&
+      reaches(Math.abs(w.dot(upward)), on) < tall &&
+      reaches(Math.abs(w.dot(side)), on) < tall * lens.aspect
+    )
+      lens.position.copy(spot);
+    w.subVectors(lens.position, body);
+    stood.set(w.dot(side), w.dot(upward), w.dot(view));
+    this.off = lens.position.distanceTo(body);
+    // What the ground still takes from the picture below, a wider one gives back.
+    w.subVectors(body, lens.position);
+    const straight = Math.max(0.3, w.dot(view));
+    const below = reaches(Math.abs(w.dot(upward)), straight);
+    const beside = reaches(Math.abs(w.dot(side)), straight) / lens.aspect;
+    // And where stone leaves the lens little room, a wider one keeps the hunter at their size.
+    const large = 0.9 / (TALLEST * this.off);
+    this.fits = Math.min(WIDEST_LOW, (2 * Math.atan(Math.max(below, beside, large))) / deg);
+    // The frame itself does not wait for the next step.
+    const held = Math.min(WIDEST_LOW, (2 * Math.atan(Math.max(below, beside))) / deg);
+    if (held > lens.fov) {
+      lens.fov = Math.min(held, lens.fov + WIDEN * dt);
+      lens.updateProjectionMatrix();
+    }
+  }
+
   bump(amount: number, max = 1.5) {
     if (this.isCalm && this.isDirect) return;
-    this.shake = Math.min(max, this.shake + amount * (this.isCalm ? 0.25 : 1));
+    // Of several hits the strongest counts. They never add up.
+    this.shake = Math.max(this.shake, Math.min(max, amount * (this.isCalm ? 0.25 : 1)));
   }
 
   /**
@@ -578,17 +812,8 @@ export class ChaseCamera {
       this.distance += (out - this.distance) * (1 - Math.exp(-4 * dt));
     } else {
       this.choose((side, up) => this.room(world, side, up, LENS), this.want * 0.6, dt);
+      // A defender is no wall: the lens stays where it is, and they pass before it.
       let hard = this.room(world, this.side, this.up, LENS);
-      const hit = world.aimAt(
-        chest,
-        v
-          .copy(this.place(this.side, this.up, hard, spot))
-          .sub(chest)
-          .normalize(),
-        hard,
-        0,
-      );
-      if (hit) hard = Math.min(hard, Math.max(0.4, hit.distance - 0.8));
       // Flying past a corner takes a moment. Stay out here, where the outline shows through the
       // stone, instead of diving into the coat and back.
       if (me.state !== "ground" && me.state !== "down" && hard < 2)
@@ -625,7 +850,10 @@ export class ChaseCamera {
     this.seen.copy(look);
 
     // Widen the picture until the hunter fits. The crosshair stays exactly where you aim.
+    // A raised floor lifts the lens afterwards, so it is the lifted one that has to hold them.
+    const floor = world.floorAt?.(lens.position.x, lens.position.z, Infinity) ?? 0;
     v.copy(chest).sub(lens.position);
+    v.y = chest.y - 1.3 + WAIST - Math.max(lens.position.y, floor + 0.48);
     const ahead = Math.max(0.3, v.dot(look));
     const beside = Math.abs(v.dot(right)) / ahead / lens.aspect;
     const below = Math.abs(v.dot(w.copy(right).cross(look))) / ahead;

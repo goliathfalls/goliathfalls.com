@@ -66,7 +66,14 @@ function seen({ world, hall }: Bare) {
 
 /** Plays a hunt the way the page does, and remembers every step. */
 function live(map: number, seed = 1, friends: number[] = []) {
-  const hunt = new Bare({ commit: "dev", map, seed, size: T.company.size, friends });
+  const hunt = new Bare({
+    commit: "dev",
+    map,
+    seed,
+    size: T.company.size,
+    friends,
+    isFirst: false,
+  });
   const { world } = hunt;
   const tape = new Recorder(world, seed);
   const bot = BOTS[map]();
@@ -285,6 +292,7 @@ test("the file holds the hunt and nothing else", () => {
     "seed",
     "size",
     "friends",
+    "isFirst",
     "width",
     "height",
     "notes",

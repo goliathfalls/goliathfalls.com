@@ -286,6 +286,9 @@ export const cleanName = (name: string) =>
     .slice(0, 16)
     .trim();
 
+/** Nobody has hunted for this town yet. The name comes after the first hunt, so it may be missing. */
+export const isUntried = (t: Town) => !t.hunter && t.hunts === 0;
+
 export function setHunter(t: Town, name: string, dye: string): string {
   const clean = cleanName(name);
   if (clean.length < 2) return "A name needs at least two letters";

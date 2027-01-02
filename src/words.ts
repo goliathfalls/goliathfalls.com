@@ -1,59 +1,44 @@
 import { BUILDINGS } from "./sim/town";
 
-interface Line {
-  text: string;
-  /** The same for thumbs, when the line names a mouse button. */
-  thumbs?: string;
-  /** Only where you cut armour off yourself, or only where the cable still tears it. */
-  fight?: "cut" | "tear";
-}
-
-/** Shown where the game waits anyway: before a hunt, and between two lands. */
-export const LINES: readonly Line[] = [
-  { text: "The sea drowned everything. New land only comes from giants." },
-  { text: "Gold light in a giant means the country inside is ready to be born." },
-  { text: "All bronze comes from giants. Tear the plates, feed the forge." },
-  { text: "Nothing comes back to life. Every hunt costs something magnificent." },
-  {
-    text: "Hold right mouse on stone to swing, on green bronze to tear.",
-    thumbs: "Hold Hook on stone to swing, on green bronze to tear.",
-    fight: "tear",
-  },
-  {
-    text: "When the cable pulls tight, haul with left mouse. Ease off before it snaps.",
-    thumbs: "When the cable pulls tight, haul with Strike. Ease off before it snaps.",
-    fight: "tear",
-  },
-  {
-    text: "Tap right mouse on a plate to fly to it. Tap left mouse to cut, hold it for a heavy blow.",
-    thumbs: "Tap Hook on a plate to fly to it. Tap Strike to cut, hold it for a heavy blow.",
-    fight: "cut",
-  },
-  {
-    text: "Three quick cuts open a seam for a heavier move. Hook a loose plate and leap away with it.",
-    fight: "cut",
-  },
-  { text: "The company is your shared pool of lives. When you fall, another steps up." },
-  { text: "The sea returns to every hollow. Leave before the water closes over you." },
-];
-
-/** One line for the land you are about to hunt in. `pick` goes from 0 up to 1. */
-export function lineFor(land: number, isPhone: boolean, pick: number) {
-  // Only the first giant is fought with cuts so far.
-  const fight = land === 0 ? "cut" : "tear";
-  const fit = LINES.filter((l) => !l.fight || l.fight === fight);
-  const line = fit[Math.floor(pick * fit.length)];
-  return (isPhone && line.thumbs) || line.text;
-}
+/** What the player has in their hands. Every hint names its keys or buttons. */
+export type Hands = "keys" | "thumbs" | "pad";
 
 /** The same hint for thumbs: the names on the buttons instead of keys and mouse. */
 export const forThumbs = (hint: string) =>
   hint
+    .replace(/\bHold Shift\b/g, "Keep a thumb on Hold on")
+    .replace(/\bhold Shift\b/g, "keep a thumb on Hold on")
     .replace(/[Ll]eft mouse/g, "Strike")
     .replace(/[Rr]ight mouse/g, "Hook")
     .replace(/\bSpace\b/g, "Leap")
     .replace(/\bShift\b/g, "Hold on")
-    .replace("W to move", "push the left side to move");
+    .replace("W to move", "Push the left side to move")
+    .replace("Move the mouse", "Drag the right side");
+
+/** The buttons by their place on the controller, as its maker calls them. */
+const PADS = {
+  other: { strike: "X", hook: "RT", leap: "A", hold: "LT", call: "Y" },
+  sony: { strike: "Square", hook: "R2", leap: "Cross", hold: "L2", call: "Triangle" },
+};
+const padOf = (id: string) => (/sony|dualsense|dualshock|054c/i.test(id) ? PADS.sony : PADS.other);
+const forPad = (hint: string, id: string) => {
+  const pad = padOf(id);
+  return hint
+    .replace(/[Ll]eft mouse/g, pad.strike)
+    .replace(/[Rr]ight mouse/g, pad.hook)
+    .replace(/\bSpace\b/g, pad.leap)
+    .replace(/\bShift\b/g, pad.hold)
+    .replace(/^Q$/, pad.call)
+    .replace("W to move", "Left stick to move")
+    .replace("Move the mouse", "Right stick")
+    .replace("Hold A or D", "Hold the left stick to one side");
+};
+/** A hint as this player needs it. `pad` is the name that the controller gives itself. */
+export const sayFor = (hands: Hands, hint: string, pad = "") =>
+  hands === "thumbs" ? forThumbs(hint) : hands === "pad" ? forPad(hint, pad) : hint;
+/** What the gold button asks for, such as "Click to hunt". */
+export const pressTo = (hands: Hands, what: string, pad = "") =>
+  `${hands === "thumbs" ? "Tap" : hands === "pad" ? `Press ${padOf(pad).leap}` : "Click"} to ${what}`;
 
 /** Who walks toward you, in the first seconds of a hunt. In the order of `LANDS`. */
 export const INTROS = [

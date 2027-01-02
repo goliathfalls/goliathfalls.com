@@ -18,6 +18,23 @@ const VOICES: Record<Move, [number, number, number]> = {
   wrench: [200, 60, 0.7],
 };
 
+/**
+ * Lets the browser start its sound service in the background, and calls `done` once it runs. The
+ * first `AudioContext` would otherwise stop the page for up to 1.4 s while it waits for that.
+ * Asking which devices there are is only the way to start it: nobody is asked for permission, no
+ * microphone is opened, and the list is neither read nor kept. Without an answer `done` never comes.
+ */
+function wakeSound(done: () => void) {
+  try {
+    navigator.mediaDevices?.enumerateDevices().then(
+      () => done(),
+      () => {},
+    );
+  } catch {
+    // Then the sound opens at the click.
+  }
+}
+
 /** All sound is made in code for now, so nothing has to be downloaded or licensed. */
 export class Sound {
   private ctx: AudioContext | null = null;
@@ -31,15 +48,73 @@ export class Sound {
   style: Style | "off" = STYLES.find((s) => s === load(KEPT)) ?? "voices";
   private heart?: ReturnType<typeof setInterval>;
   private cable!: { gain: GainNode; osc: OscillatorNode };
+  /** Opened ahead. Until `start` it is kept apart, so that nothing is asked of it. */
+  private waiting: AudioContext | null = null;
+  /** What sounds all the time. */
+  private loops: AudioScheduledSourceNode[] = [];
+  private last: AudioNode | null = null;
+  /** The one context of the page, when others play through it too. `stop` leaves it open. */
+  private shared: AudioContext | null = null;
+  protected isShared = false;
+  /** The browser's sound service runs, so `prepare` is quick. */
+  isAwake = false;
+
+  /** Call it as early as the page can. */
+  wake() {
+    wakeSound(() => {
+      this.isAwake = true;
+    });
+  }
+
+  /** The context to play through. Throws where the browser gives none. */
+  protected context() {
+    if (!this.isShared) return new AudioContext();
+    if (!this.shared || this.shared.state === "closed") this.shared = new AudioContext();
+    return this.shared;
+  }
+
+  /**
+   * Makes everything ready before the first click, because opening the sound stops the page for a
+   * moment. Nothing is heard. Where a browser refuses it before a click, `start` tries again.
+   * Says whether it is ready.
+   */
+  prepare() {
+    if (this.ctx || this.waiting) return true;
+    let ctx: AudioContext | null = null;
+    try {
+      ctx = this.context();
+      if (ctx.state === "closed") throw new Error("The sound is closed");
+      this.build(ctx);
+      this.waiting = ctx;
+      return true;
+    } catch {
+      this.loops = [];
+      this.last?.disconnect();
+      this.last = null;
+      this.shared = null;
+      if (ctx && ctx.state !== "closed") void ctx.close?.()?.catch(() => {});
+      return false;
+    }
+  }
 
   start() {
     if (this.ctx) {
       void this.ctx.resume();
       return;
     }
-    const ctx = new AudioContext();
+    const ahead = this.waiting?.state === "closed" ? null : this.waiting;
+    this.waiting = null;
+    const ctx = ahead ?? this.context();
+    if (!ahead) this.build(ctx);
     this.ctx = ctx;
+    for (const loop of this.loops) loop.start();
+    this.tune();
+    if (ahead || this.isShared) void ctx.resume();
+  }
+
+  private build(ctx: AudioContext) {
     const squash = ctx.createDynamicsCompressor();
+    this.last = squash;
     this.out = ctx.createGain();
     this.out.gain.value = 0.7;
     this.out.connect(squash).connect(ctx.destination);
@@ -63,8 +138,6 @@ export class Sound {
     depth.gain.value = 190;
     slow.connect(depth).connect(low.frequency);
     wind.connect(low).connect(gain).connect(this.out);
-    wind.start();
-    slow.start();
     // The cable sings as it tightens.
     const osc = ctx.createOscillator();
     osc.type = "sawtooth";
@@ -75,13 +148,30 @@ export class Sound {
     const cg = ctx.createGain();
     cg.gain.value = 0;
     osc.connect(band).connect(cg).connect(this.out);
-    osc.start();
+    this.loops = [wind, slow, osc];
     this.cable = { gain: cg, osc };
     this.musicOut = ctx.createGain();
     this.musicOut.gain.value = 0;
     this.musicOut.connect(this.out);
     this.music = new Music(ctx, this.musicOut, "voices");
-    this.tune();
+  }
+
+  /** Falls silent for good, until `start` is called again. */
+  stop() {
+    clearInterval(this.heart);
+    const ctx = this.ctx ?? this.waiting;
+    if (ctx && this.isShared) {
+      // The context stays open for the others, so only what is ours ends.
+      if (this.ctx) for (const loop of this.loops) loop.stop();
+      this.last?.disconnect();
+    } else void ctx?.close();
+    this.ctx = this.waiting = this.last = null;
+    this.loops = [];
+  }
+
+  /** What was started while the sound stands still would all be heard at once later. */
+  private get running() {
+    return this.ctx?.state === "running" ? this.ctx : null;
   }
 
   /** What the music should follow. Call it with every picture. */
@@ -101,7 +191,7 @@ export class Sound {
   }
 
   private burst(freq: number, time: number, volume: number, type: BiquadFilterType = "lowpass") {
-    const ctx = this.ctx;
+    const ctx = this.running;
     if (!ctx || volume < 0.01) return;
     const s = ctx.createBufferSource();
     s.buffer = this.noise;
@@ -123,7 +213,7 @@ export class Sound {
     volume: number,
     type: OscillatorType = "sine",
   ) {
-    const ctx = this.ctx;
+    const ctx = this.running;
     if (!ctx || volume < 0.01) return;
     const o = ctx.createOscillator();
     o.type = type;
@@ -228,8 +318,13 @@ export class Sound {
       this.wind.gain.setTargetAtTime(part === "hush" ? 0 : 0.1, this.ctx.currentTime, 0.08);
   }
   /** The bell it has for a head picks up a noise. */
-  heard() {
-    this.tone(523, 494, 0.7, 0.035, "triangle");
+  heard(loud = 1) {
+    this.tone(523, 494, 0.7 * loud, 0.035 * loud, "triangle");
+  }
+  /** One log knocks against another. */
+  wood() {
+    this.tone(330, 190, 0.11, 0.16, "triangle");
+    this.burst(1500, 0.07, 0.2, "bandpass");
   }
   /** A defender or a giant is about to attack. */
   warn(big: boolean) {

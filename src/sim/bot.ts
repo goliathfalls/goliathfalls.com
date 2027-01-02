@@ -15,7 +15,7 @@ const middle = new Vector3();
  * Hands of a person: seconds until they react, between two actions, how far the aim is off, and how
  * often they stay for one blow too many.
  */
-const HANDS = { react: 0.3, pause: 0.22, off: 0.035, greed: 0.25 };
+export const HANDS = { react: 0.3, pause: 0.22, off: 0.035, greed: 0.25 };
 
 /**
  * Cuts Breakpalm the way a person would: hook a plate, fly in, stick and strike with the move that
@@ -23,7 +23,7 @@ const HANDS = { react: 0.3, pause: 0.22, off: 0.035, greed: 0.25 };
  * and the game uses it to check itself on other computers. It sees danger late, pauses between two
  * actions and aims a little off.
  */
-export function createBot(bait = false) {
+export function createBot(bait = false, hands: typeof HANDS = HANDS) {
   let pause = 0;
   let danger = 0;
   let tries = 0;
@@ -64,19 +64,19 @@ export function createBot(bait = false) {
     since += dt;
     const face = (p: Vector3) => {
       input.look.copy(p).sub(from).normalize();
-      input.look.x += Math.sin(wobble * 2.3) * HANDS.off;
-      input.look.y += Math.cos(wobble * 3.1) * HANDS.off;
+      input.look.x += Math.sin(wobble * 2.3) * hands.off;
+      input.look.y += Math.cos(wobble * 3.1) * hands.off;
       input.look.normalize();
     };
     const hook = () => {
       if (pause > 0 || me.held.hook || me.hook) return;
-      pause = HANDS.pause;
+      pause = hands.pause;
       input.hook = true;
     };
     const press = (time = 0.05) => {
       if (pause > 0 || me.held.strike || hold > 0) return;
       hold = time;
-      pause = time + HANDS.pause * 0.4;
+      pause = time + hands.pause * 0.4;
       input.strike = true;
     };
     const leap = (why: typeof plan, seconds = 0) => {
@@ -167,12 +167,12 @@ export function createBot(bait = false) {
 
     const isThreatened = me.state === "climb" && g.threatens(me);
     // Badly hurt, nobody stays for one more.
-    if (isThreatened && danger === 0) isGreedy = rand() < HANDS.greed && me.health > 50;
+    if (isThreatened && danger === 0) isGreedy = rand() < hands.greed && me.health > 50;
     danger = isThreatened ? danger + dt : 0;
     const left = g.slapIn ?? g.wipeIn ?? g.stompIn ?? 0;
     // On the guarding hand there is the other hand to be seen coming, and more at stake.
     const early = g.resting && me.on?.box === g.resting ? 0.8 : 0.6;
-    if (danger > HANDS.react && left < early && !isGreedy) {
+    if (danger > hands.react && left < early && !isGreedy) {
       // Off it, and back in once the blow has missed.
       outward(g, me, input.look);
       input.y = 1;
@@ -185,7 +185,7 @@ export function createBot(bait = false) {
       (me.state === "ground" && world.gap(goal, me) < me.cutter.reach - 2)
     ) {
       plan = "";
-      if (g.shaken !== null && me.state === "climb") input.brace = g.shaken > HANDS.react;
+      if (g.shaken !== null && me.state === "climb") input.brace = g.shaken > hands.react;
       if (world.gap(goal, me) > me.cutter.reach - 0.5) {
         input.strike = false;
         hold = 0;
@@ -244,7 +244,7 @@ export function createBot(bait = false) {
           if (pause <= 0) {
             input.dodge = !me.held.dodge;
             turn++;
-            pause = HANDS.pause;
+            pause = hands.pause;
           }
         } else hook();
         return input;

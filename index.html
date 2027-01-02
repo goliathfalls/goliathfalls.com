@@ -37,37 +37,65 @@
       <div id="foe" hidden><small>The guardian</small><div class="bar"><i id="foe-health"></i></div></div>
       <div id="mercy" hidden><p><kbd class="keys">Left mouse, three times</kbd><kbd class="thumbs">Strike, three times</kbd> <span>Take it</span></p><p><kbd class="keys">Hold Shift</kbd><kbd class="thumbs">Hold on</kbd> <span>Spare it</span></p><div class="bar"><i id="mercy-bar"></i></div></div>
       <div id="leave" hidden><p><kbd class="keys">Hold Shift</kbd><kbd class="thumbs">Hold on</kbd> Leave with what you carry</p><div class="bar"><i id="leave-bar"></i></div></div>
+      <div id="wood" hidden><svg viewBox="0 0 30 16" aria-hidden="true"><path d="M7 1h18a4 7 0 0 1 0 14H7z" fill="#a9713f"/><ellipse cx="7" cy="8" rx="5" ry="7" fill="#e3b57c"/><ellipse cx="7" cy="8" rx="2" ry="3.2" fill="#a9713f"/></svg> <b></b></div>
       <div id="call"><kbd>Q</kbd> <span id="call-text">Call the company</span></div>
     </div>
+    <button id="skip" class="quiet" type="button" hidden><kbd class="keys">Enter</kbd> Skip</button>
+    <button id="pause" type="button" aria-label="Pause" hidden><i></i><i></i></button>
     <div id="light"></div>
     <div id="flash"></div>
     <section id="menu">
       <h1 id="title">Goliath Falls</h1>
-      <p id="lead">It walks toward the town. Hook it, fly in, and cut its armour off.</p>
+      <p id="lead" hidden></p>
       <p id="spoils" role="status" hidden></p>
-      <p id="way" hidden></p>
-      <p id="line" hidden></p>
-      <dl id="keys">
-        <div><dt>Move</dt><dd>W A S D and mouse</dd></div>
-        <div><dt>Hook</dt><dd>Hold right mouse or E</dd></div>
-        <div><dt>On the cable</dt><dd>Hold W A S D to swing, hands off to hang still, Space up, Shift down, let go to fly</dd></div>
-        <div><dt>Dodge, leap</dt><dd>Space</dd></div>
-        <div><dt>Hang on, walk quietly</dt><dd>Hold Shift</dd></div>
-        <div data-fight="tear" hidden><dt>Strike, haul</dt><dd>Left mouse</dd></div>
-        <div data-fight="cut"><dt>Strike</dt><dd>Tap left mouse three times to open a seam. Hold and let go for a heavy blow</dd></div>
-        <div data-fight="cut"><dt>Rise, strike back</dt><dd>Space, then left mouse</dd></div>
-        <div data-fight="cut"><dt>In flight</dt><dd>Tap left mouse to cut on the way in or sweep past, hold it to dive</dd></div>
-        <div data-fight="cut"><dt>Wrench</dt><dd>Hook a loose plate, then Space</dd></div>
-        <div><dt>Call the company</dt><dd>Q</dd></div>
-        <div><dt>Change the music</dt><dd id="music">M</dd></div>
-      </dl>
+      <div id="start"><button id="play" type="button">Click to hunt</button><div id="loading" role="progressbar" aria-label="Getting ready" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" data-files="10">Getting ready 0%</div></div>
       <div class="actions">
-        <button id="play" type="button">Start the hunt</button>
-        <button id="give" class="quiet" type="button" hidden>Give what you have</button>
-        <a class="button quiet" href="./town.html">Your town</a>
-        <a class="button quiet" href="./hunter.html">Your hunter</a>
+        <a href="./town.html">Town</a>
+        <a href="./hunter.html">Hunter</a>
+        <button id="give" type="button" hidden>Give to the portal</button>
+        <details id="controls">
+          <summary><span class="keys">Controls</span><span class="thumbs">More</span></summary>
+          <div id="more">
+          <dl id="keys">
+            <div><dt>Move</dt><dd>W A S D and mouse</dd></div>
+            <div><dt>Hook</dt><dd>Tap right mouse or E to fly in, hold it on stone to swing</dd></div>
+            <div><dt>On the cable</dt><dd>Hold W A S D to swing, hands off to hang still, Space up, Shift down, let go to fly</dd></div>
+            <div><dt>Dodge, leap</dt><dd>Space</dd></div>
+            <div><dt>Hang on, walk quietly</dt><dd>Hold Shift</dd></div>
+            <div data-fight="tear" hidden><dt>Strike, haul</dt><dd>Left mouse</dd></div>
+            <div data-fight="cut"><dt>Strike</dt><dd>Tap left mouse three times to open a seam. Hold and let go for a heavy blow</dd></div>
+            <div data-fight="cut"><dt>Rise, strike back</dt><dd>Space, then left mouse</dd></div>
+            <div data-fight="cut"><dt>In flight</dt><dd>Tap left mouse to cut on the way in or sweep past, hold it to dive</dd></div>
+            <div data-fight="cut"><dt>Wrench</dt><dd>Hook a loose plate, then Space</dd></div>
+            <div><dt>Call the company</dt><dd>Q</dd></div>
+            <div><dt>Change the music</dt><dd id="music">M</dd></div>
+          </dl>
+            <button id="opening" type="button" hidden>Play the opening</button>
+          </div>
+        </details>
       </div>
     </section>
+    <script>
+      // Everybody sees the title while the game loads. Counts the scripts of this page as they arrive. Their sizes are not known beforehand.
+      (() => {
+        const gauge = document.getElementById("loading");
+        const files = new Set(
+          [...document.querySelectorAll('script[src], link[rel="modulepreload"]')].map(
+            (f) => f.src || f.href,
+          ),
+        );
+        if (!files.size || !window.PerformanceObserver) return;
+        const here = new Set();
+        const watch = new PerformanceObserver((list) => {
+          for (const { name } of list.getEntries()) if (files.has(name)) here.add(name);
+          if (!gauge.isConnected || gauge.dataset.begun) return watch.disconnect();
+          const n = Math.floor((gauge.dataset.files * here.size) / files.size);
+          gauge.setAttribute("aria-valuenow", n);
+          gauge.textContent = `Getting ready ${n}%`;
+        });
+        watch.observe({ type: "resource", buffered: true });
+      })();
+    </script>
     <script type="module" src="./src/main.ts"></script>
   </body>
 </html>

@@ -17,7 +17,7 @@ import { random } from "../../sim/boxes";
 import { glow } from "../shapes";
 import { weathered } from "./hushbill-paint";
 import { block } from "./masonry";
-import { type Point, paint, Sculpt } from "./sculpt";
+import { forMany, type Point, paint, Sculpt } from "./sculpt";
 
 const brass = "#be9154",
   iron = "#383337",
@@ -190,7 +190,7 @@ export function station() {
       ],
       4,
     );
-  const trestle = new InstancedMesh(truss.geometry(), paint(), count * 2);
+  const trestle = new InstancedMesh(truss.geometry(), forMany(paint()), count * 2);
   // Pairs of arched windows and their transoms share one lit mesh.
   for (const x of [-1, 1]) {
     pane.grid(2, 1, (u, v) => [

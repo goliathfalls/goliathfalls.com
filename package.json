@@ -21,6 +21,7 @@
     "faults": "bun e2e/faults/cli.ts",
     "faults:guard": "bun e2e/faults/guard.ts",
     "perf": "bun e2e/perf.ts",
+    "perf:first": "bun e2e/visits.ts",
     "perf:guard": "bun e2e/perf/guard.ts"
   },
   "dependencies": {

@@ -1,5 +1,6 @@
 import { openNumbers } from "../numbers/open";
 import { TownScene } from "../render/town-scene";
+import { openTownSound } from "../render/town-sound";
 import { COST_GOODS, GOOD_NAMES, GOODS, type Good } from "../sim/goods";
 import { isFromGiants } from "../sim/monsters";
 import { goal, isDone, LANDS } from "../sim/round";
@@ -18,12 +19,28 @@ import {
 } from "../sim/town";
 import { TALK } from "../words";
 import { make, pips, write } from "./dom";
-import { bulkText, canGive, clock, DONE, together, WAY } from "./goods";
+import { bulkText, canGive, clock, nextStep, together } from "./goods";
 import { openTown } from "./store";
 
 const $ = <E extends HTMLElement>(id: string) => document.getElementById(id) as E;
 const store = openTown();
 openNumbers(store, true);
+
+const sound = openTownSound();
+if (sound) {
+  const button = $("music");
+  const say = () => write(button, sound.isPlaying ? "Music is on" : "Music is off");
+  button.hidden = false;
+  button.onclick = () => {
+    sound.swap();
+    say();
+  };
+  say();
+  document.addEventListener("click", (e) => {
+    void sound.start();
+    if (e.target instanceof Element && e.target.closest("button")) sound.play("button");
+  });
+}
 
 const title = (g: Good) => GOOD_NAMES[g][0].toUpperCase() + GOOD_NAMES[g].slice(1);
 const goods = GOODS.map((g) => {
@@ -65,17 +82,33 @@ const needs = COST_GOODS.map((g) => {
   return { g, text, fill };
 });
 $("give").onclick = async () => {
-  write($("status"), await store.give());
+  const error = await store.give();
+  write($("status"), error);
+  if (!error) sound?.play("give");
   draw();
+};
+/** The building that the next step asks for, ordered without looking for its card. */
+const next = $<HTMLButtonElement>("next");
+let asked: BuildingId | undefined;
+next.onclick = () => {
+  if (asked) void order(asked, next);
 };
 function drawWay(town: Town) {
   const { phase, map, given } = town.round;
+  const step = nextStep(town);
+  write(document.querySelector<HTMLElement>("#bar .button")!, step.go);
+  asked = step.build;
+  next.hidden = !asked;
+  if (asked) {
+    next.disabled = waiting.has(asked);
+    write(next, `Build the ${BUILDINGS[asked].name.toLowerCase()}`);
+  }
   const done = isDone(town.round);
   write($("way-title"), done ? "Every land is free" : `Map ${map + 1}`);
   // It may have gone down before giants gave anything in bulk, so this does not say that it did.
   const giant = phase === "hunt" ? LANDS[map] : `A fallen ${LANDS[map]}`;
   const bulk = `${giant} gives ${bulkText(map)}${phase === "hunt" ? " when it goes down" : ""}.`;
-  write($("way-text"), done ? DONE : `${WAY[phase]} ${bulk}`);
+  write($("way-text"), done || town.hunts < 2 ? step.text : `${step.text} ${bulk}`);
   const mates = phase === "gather" ? store.mates() : [];
   $("mates").hidden = !mates.length;
   write($("mates"), together(mates));
@@ -113,7 +146,9 @@ const waiting = new Set<BuildingId>();
 async function order(id: BuildingId, button: HTMLButtonElement) {
   waiting.add(id);
   button.disabled = true;
-  write($("status"), await store.build(id));
+  const error = await store.build(id);
+  write($("status"), error);
+  if (!error) sound?.play("build");
   waiting.delete(id);
   draw();
 }

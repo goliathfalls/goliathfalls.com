@@ -14,7 +14,7 @@ import { random } from "../../sim/boxes";
 import { T } from "../../sim/tuning";
 import { block } from "./masonry";
 import { hullWood } from "./salt";
-import { type Point, paint, Sculpt, tau } from "./sculpt";
+import { forMany, type Point, paint, Sculpt, tau } from "./sculpt";
 
 const tar = "#302830",
   iron = "#4b4143",
@@ -47,7 +47,7 @@ function band(s: Sculpt, x: number, r: number, w: number, h: number, color: stri
 }
 
 function repeat(s: Sculpt, count: number, offset = 0, wood = false) {
-  const mesh = wood ? hullWood(s) : s.mesh(paint());
+  const mesh = wood ? hullWood(s) : s.mesh(forMany(paint()));
   const m = new InstancedMesh(mesh.geometry, mesh.material, count),
     o = new Object3D();
   for (let i = 0; i < count; i++) {

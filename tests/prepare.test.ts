@@ -11,7 +11,7 @@ import {
   Vector4,
   type WebGLRenderer,
 } from "three";
-import { comesOn, drawAll, drawInPieces, goesOut } from "../src/render/prepare";
+import { comesOn, drawAll, drawInPieces } from "../src/render/prepare";
 
 function stage() {
   const scene = new Scene();
@@ -23,7 +23,7 @@ function stage() {
   const holder = new Group();
   holder.visible = false;
   const lamp = new PointLight();
-  comesOn(lamp, 1);
+  comesOn(lamp);
   holder.add(part, lamp);
   scene.add(new PointLight(), many, holder);
   return { scene, many, part, holder, lamp };
@@ -69,26 +69,31 @@ test("everything is drawn once for each set of lights, the present one last", ()
     expect(many.count).toBe(1);
     expect(part.geometry.drawRange.count).toBeGreaterThan(0);
   });
-  drawAll(renderer, scene, new PerspectiveCamera(), true);
+  drawAll(renderer, scene, new PerspectiveCamera());
   expect(seen).toEqual([2, 1]);
   expect(viewport.toArray()).toEqual([0, 0, 800, 600]);
 });
 
-test("of lights that go out briefly, only one is out at a time", () => {
+test("lights that come on later come on together, and one that is dark still counts", () => {
   const scene = new Scene();
-  for (let i = 0; i < 3; i++) {
-    const light = new PointLight();
-    goesOut(light);
-    scene.add(light);
-  }
+  const dark = new PointLight("white", 0);
+  const mouth = new PointLight();
+  const portal = new PointLight();
+  mouth.visible = portal.visible = false;
+  for (const light of [mouth, portal]) comesOn(light);
+  scene.add(dark, mouth, portal);
   const seen: number[] = [];
-  drawAll(
-    fake((s) => seen.push(lit(s))),
-    scene,
-    new PerspectiveCamera(),
-    true,
-  );
-  expect(seen).toEqual([2, 3]);
+  const draw = () =>
+    drawAll(
+      fake((s) => seen.push(lit(s))),
+      scene,
+      new PerspectiveCamera(),
+    );
+  draw();
+  expect(seen).toEqual([3, 1]);
+  mouth.visible = portal.visible = true;
+  draw();
+  expect(seen).toEqual([3, 1, 3]);
 });
 
 for (const fails of [false, true])
@@ -100,7 +105,7 @@ for (const fails of [false, true])
       lamp.layers.enable(1);
       if (fails) throw new Error("no picture");
     });
-    const run = () => drawAll(renderer, scene, new PerspectiveCamera(), true);
+    const run = () => drawAll(renderer, scene, new PerspectiveCamera());
     if (fails) expect(run).toThrow("no picture");
     else run();
     expect(holder.visible).toBe(false);
@@ -111,7 +116,6 @@ for (const fails of [false, true])
     expect(many.boundingSphere).toBeNull();
     expect(part.geometry.boundingSphere).toBeNull();
     expect(part.geometry.drawRange).toEqual({ start: 3, count: 0 });
-    expect(renderer.shadowMap.autoUpdate).toBe(true);
   });
 
 test("in pieces each thing is drawn alone, and between two pieces the renderer is as it was", () => {
@@ -125,7 +129,7 @@ test("in pieces each thing is drawn alone, and between two pieces the renderer i
     seen.push(`${now} ${lit(s)}`);
     expect(renderer.debug.checkShaderErrors).toBe(false);
   });
-  for (const _ of drawInPieces(renderer, scene, new PerspectiveCamera(), null, true, 1)) {
+  for (const _ of drawInPieces(renderer, scene, new PerspectiveCamera(), null, 1)) {
     expect(viewport.toArray()).toEqual([0, 0, 800, 600]);
     expect(renderer.shadowMap.autoUpdate).toBe(true);
     expect(renderer.debug.checkShaderErrors).toBe(true);
@@ -146,7 +150,6 @@ test("nothing is drawn before the driver has built its shaders, and a lost shade
     scene,
     new PerspectiveCamera(),
     null,
-    true,
     1,
   );
   let waits = 0;
@@ -168,7 +171,6 @@ test("stopped halfway, the scene is put back as it was", () => {
     scene,
     new PerspectiveCamera(),
     null,
-    true,
     1,
   );
   for (let i = 0; i < 6; i++) work.next();

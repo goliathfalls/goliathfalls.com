@@ -1,11 +1,13 @@
 import {
   type Color,
+  type Light,
   Matrix4,
   type Mesh,
   type Object3D,
   PerspectiveCamera,
   ShaderMaterial,
   Vector3,
+  Vector4,
   WebGLRenderTarget,
 } from "three";
 import { reflects } from "../prepare";
@@ -27,6 +29,8 @@ export function tide(fog: Color, inside = false) {
   const material = new ShaderMaterial({
     uniforms: {
       time: { value: 0 },
+      /** Where the water has drawn back: middle, radius and depth. */
+      ebb: { value: new Vector4(0, 0, 1, 0) },
       eyeAt: { value: new Vector3() },
       fog: { value: fog },
       image: { value: target.texture },
@@ -68,6 +72,10 @@ export function tide(fog: Color, inside = false) {
       : surf,
   });
   // Render once before the nearest pool. Keep the main frame's counters and shadow map.
+  // With as many lights as the picture, the reflection shares its shaders. Those on things, such as
+  // the hunter's lamp, never shone in it. They are dark there.
+  const lights: Light[] = [];
+  const were: number[] = [];
   function pool(mesh: Mesh, height: (eye: Vector3) => number = () => mesh.position.y) {
     mesh.renderOrder = -100;
     reflects(mesh, mirror, target);
@@ -78,7 +86,15 @@ export function tide(fog: Color, inside = false) {
       const live = scene.children.some((light) => "isLight" in light && light.castShadow);
       material.uniforms.liveReflection.value = live;
       if (!live) return;
-      for (const light of scene.children) if ("isLight" in light) light.layers.enable(1);
+      // The image goes with the view it was drawn from, so it stays in place under a moving lens.
+      if (material.userData.isHeld) return;
+      // Asked for each time, because a hunter who joins or changes brings another lamp.
+      lights.length = 0;
+      scene.traverse((o) => {
+        if (!("isLight" in o)) return;
+        o.layers.enable(1);
+        if (o.parent !== scene) lights.push(o as Light);
+      });
       mirror.projectionMatrix.copy(camera.projectionMatrix);
       mirror.matrixAutoUpdate = false;
       mirror.matrix.copy(camera.matrixWorld);
@@ -96,10 +112,15 @@ export function tide(fog: Color, inside = false) {
         reset = renderer.info.autoReset;
       renderer.shadowMap.autoUpdate = false;
       renderer.info.autoReset = false;
+      for (const [i, light] of lights.entries()) {
+        were[i] = light.intensity;
+        light.intensity = 0;
+      }
       try {
         renderer.setRenderTarget(target);
         renderer.render(scene, mirror);
       } finally {
+        for (const [i, light] of lights.entries()) light.intensity = were[i];
         renderer.setRenderTarget(previous);
         renderer.info.autoReset = reset;
         renderer.shadowMap.autoUpdate = shadows;
@@ -151,7 +172,7 @@ float swellAt(vec2 xz){
 
 // Spend most vertices in the first few metres. The mirror stays on the
 // mean waterline so a crest can't fold the reflected image over itself.
-const swell = `varying vec3 p; varying vec4 reflected; uniform mat4 mirror; uniform float time;
+const swell = `varying vec3 p; varying vec4 reflected; uniform mat4 mirror; uniform float time; uniform vec4 ebb;
 ${openWater}
 void main(){
   // A fan of concentric arcs follows the horizontal field of view.
@@ -165,7 +186,8 @@ void main(){
   float t=.5+.5*position.z;
   float range=t*(13.+t*(54.+96.*t*t))+1650.*pow(t,18.);
   vec2 xz=cameraPosition.xz+range*(cos(angle)*forward+sin(angle)*vec2(-forward.y,forward.x));
-  p=vec3(xz.x,waveHeight(xz)+swellAt(xz),xz.y);
+  vec2 off=(xz-ebb.xy)/ebb.z;
+  p=vec3(xz.x,waveHeight(xz)+swellAt(xz)-ebb.w*exp(-dot(off,off)),xz.y);
   reflected=mirror*vec4(p.x,0.,p.z,1.);
   gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
 }`;
